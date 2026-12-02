@@ -3585,6 +3585,322 @@ th {
   }
 }
 
+/* Modern: colour ring behind the title, tinted total and banking card,
+   contact bar. Sizes follow the PDF (1pt ≈ 1.43px at the full 850px width);
+   the ring and title scale with the paper (container units). */
+.mod-paper {
+  --mod-ink: #1f2a3c;
+  --mod-text: #45474d;
+  --mod-muted: #6b6f78;
+  --mod-light: color-mix(in srgb, var(--mod-main) 16%, #fff);
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  aspect-ratio: 210 / 297;
+  overflow: clip;
+  padding: 62px 62px 132px;
+  background: #fff;
+  color: var(--mod-text);
+  font-family: "Poppins", var(--font-sans, system-ui), sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.mod-crown {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+  font-family: "Poppins", var(--font-sans, system-ui), sans-serif;
+}
+.mod-crown .tone-main {
+  fill: var(--mod-main);
+}
+.mod-crown .tone-ink {
+  fill: var(--mod-ink);
+}
+.mod-crown .tone-draft {
+  fill: #9b691d;
+}
+.mod-head {
+  position: relative;
+  /* Ends where the PDF's header does (≈ 25% of the page width). */
+  min-height: calc(35.7cqw - 43px);
+}
+.mod-brand {
+  min-width: 0;
+  color: var(--mod-main);
+  font-size: 24px;
+  font-weight: 700;
+}
+.mod-logo {
+  width: auto;
+  height: auto;
+  max-width: 240px;
+  max-height: 157px;
+  object-fit: contain;
+}
+.mod-title {
+  display: none;
+}
+.mod-to {
+  margin: 22px 0 22px;
+}
+.mod-to h3 {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  margin-bottom: 6px;
+}
+.mod-to strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+}
+.mod-to p {
+  color: var(--mod-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.mod-to .mod-ref {
+  margin-top: 6px;
+  color: var(--mod-text);
+  font-size: 13px;
+}
+.mod-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+}
+.mod-table th {
+  background: var(--mod-main);
+  color: #fff;
+  border: 0;
+  padding: 14px 10px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  /* Headings and values start at the same left edge in each column. */
+  text-align: left;
+  text-transform: uppercase;
+}
+.mod-table th:first-child {
+  width: 47%;
+  padding-left: 26px;
+  text-align: left;
+  border-radius: 14px 0 0 14px;
+}
+.mod-table th:nth-child(2) {
+  width: 15%;
+}
+.mod-table th:last-child {
+  width: 19%;
+  border-radius: 0 14px 14px 0;
+}
+.mod-table tbody tr:first-child td {
+  padding-top: 22px;
+}
+.mod-table tbody tr:hover {
+  background: transparent;
+}
+.mod-table td {
+  padding: 11px 10px;
+  border: 0;
+  text-align: left;
+  vertical-align: top;
+  font-weight: 600;
+}
+.mod-table td:first-child {
+  padding-left: 26px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.mod-table td p {
+  margin-top: 2px;
+  color: var(--mod-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.mod-table .mod-empty {
+  text-align: center;
+  color: var(--mod-muted);
+  font-weight: 400;
+}
+.mod-summary {
+  margin-top: 8px;
+}
+/* Labels under the Price column, amounts under Total (as in the table). */
+.mod-summary > div {
+  display: grid;
+  grid-template-columns: 1fr 19% 19%;
+  padding: 2px 0;
+  font-size: 13px;
+  color: var(--mod-muted);
+  text-align: left;
+}
+.mod-summary > div > * {
+  padding-inline: 10px;
+}
+.mod-summary > div > :first-child {
+  grid-column: 2;
+}
+.mod-summary > .mod-grand {
+  margin-top: 8px;
+  padding: 14px 0;
+  border-radius: 14px;
+  background: var(--mod-light);
+  color: var(--mod-text);
+  font-size: 16px;
+  font-weight: 600;
+}
+.mod-grand span {
+  letter-spacing: 1px;
+}
+.mod-grand strong {
+  font-weight: 600;
+}
+/* Prices hidden: no Price column, so labels end beside the total. */
+.no-prices .mod-summary > div {
+  grid-template-columns: 1fr 34% 19%;
+}
+.no-prices .mod-summary > div > :first-child {
+  text-align: right;
+  padding-right: 10px;
+}
+.no-prices .mod-table th:first-child {
+  width: 66%;
+}
+.mod-bank {
+  width: 52%;
+  margin-top: 36px;
+  padding: 22px 26px;
+  border-radius: 14px;
+  background: var(--mod-light);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.mod-bank > strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  margin-bottom: 10px;
+}
+.mod-bank b {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.mod-notes {
+  margin-top: 40px;
+}
+.mod-notes strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 1.1px;
+  margin-bottom: 4px;
+}
+.mod-notes p {
+  color: var(--mod-muted);
+  font-size: 12px;
+}
+.mod-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 89px;
+  background: var(--mod-main);
+}
+.mod-bar > div {
+  position: absolute;
+  inset: 17px 56px 18px;
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  gap: 12px;
+  padding: 0 22px;
+  border-radius: 27px;
+  background: var(--mod-second);
+  color: #fff;
+  font-size: 12px;
+}
+.mod-bar span {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mod-bar svg {
+  flex: none;
+  color: var(--mod-main);
+}
+@media (max-width: 760px) {
+  .mod-paper {
+    aspect-ratio: auto;
+    padding: 24px 16px 150px;
+    font-size: 12px;
+  }
+  .mod-crown {
+    display: none;
+  }
+  .mod-head {
+    min-height: 0;
+  }
+  .mod-title {
+    display: block;
+    margin-top: 16px;
+    color: var(--mod-ink);
+    font-size: 12px;
+  }
+  .mod-title h2 {
+    color: var(--mod-main);
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.2;
+    margin-bottom: 6px;
+  }
+  .mod-logo {
+    max-width: 150px;
+    max-height: 90px;
+  }
+  .mod-table th,
+  .mod-table td {
+    font-size: 11px;
+    letter-spacing: 0;
+    padding: 8px 3px;
+  }
+  .mod-table th:first-child {
+    width: auto;
+  }
+  .mod-table th:first-child,
+  .mod-table td:first-child {
+    padding-left: 10px;
+  }
+  .mod-summary > div {
+    grid-template-columns: 1fr auto auto;
+    gap: 12px;
+    padding-inline: 10px;
+    font-size: 12px;
+  }
+  .mod-bank {
+    width: 100%;
+  }
+  .mod-bar {
+    height: auto;
+    padding: 12px 16px;
+  }
+  .mod-bar > div {
+    position: static;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 10px 18px;
+  }
+}
+
 /* Templates page */
 .templates-layout {
   display: grid;

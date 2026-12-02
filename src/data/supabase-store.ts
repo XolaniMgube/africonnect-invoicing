@@ -751,7 +751,10 @@ export function createSupabaseStore(): Store {
 
     async saveDocument(db, input, issue) {
       // Validates, refreshes the issuer/customer snapshot and totals.
-      const doc = found(saveDocument(db, input, issue).documents, input.id);
+      const saved = found(saveDocument(db, input, issue).documents, input.id);
+      // The database assigns the number on issue: the one typed on the draft,
+      // or the next one (safely, even if two are issued at once).
+      const doc = { ...saved, requestedNumber: input.requestedNumber };
       const existing = db.documents.find((d) => d.id === input.id);
       if (!existing)
         return afterSave(

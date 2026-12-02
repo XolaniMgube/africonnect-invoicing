@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-02
+
+- Added the **Modern** document template (based on the Lumina Cube invoice): a colour ring behind the title with the business registration number, the document number and date (positioned as in the original design; a converted invoice’s quotation reference sits under the customer), a rounded table header, a tinted Grand Total bar and Banking Details card, Payment Terms (the notes), and a contact bar at the bottom of every page with the website, phone and email. Free lines (price 0) read “Included”. Uses the main colour and a contact bar colour. Businesses get an optional **Website** field. Apply `20261202130000_modern_template.sql`.
+- Quotation and invoice numbers can be chosen on a draft (e.g. QUO-0015 to continue a client’s own numbering). Empty still means the next number. The chosen number is used on issue unless an issued document of that business and type already has it; later documents continue from it. Apply `20261202120000_requested_numbers.sql`.
+- Super businesses: adding an item from the catalogue to a quotation or invoice copies its description onto the line, so it prints under the item name (both templates, preview and PDF). The line’s description stays editable and always has a box; the catalogue isn’t changed. Other businesses are unchanged.
+
 ## 2026-11-22
 
 - Classic template (preview and PDF): the business phone number is on its own line below the email address, and the branch code on its own line below the account number. Section spacing in the PDF was tightened slightly so short invoices still fit on one page, and a notes heading is never left alone at the bottom of a page.

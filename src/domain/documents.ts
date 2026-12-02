@@ -285,7 +285,21 @@ export function saveDocument(
         "A revision must refer to an issued document of the same business and type.",
       );
   }
-  doc.number = issue ? nextNumber(next.documents, business, doc.kind) : "";
+  // A number chosen on the draft is used on issue (if no issued document of
+  // this business and type has it); otherwise the next one.
+  const requested = (doc.requestedNumber ?? "").trim();
+  if (requested.length > NUMBER_MAX)
+    throw new Error(
+      `The ${doc.kind} number can have at most ${NUMBER_MAX} characters.`,
+    );
+  if (requested) {
+    const taken = numberTaken(next.documents, { ...doc, number: requested });
+    if (taken) throw new Error(taken);
+  }
+  doc.number = issue
+    ? requested || nextNumber(next.documents, business, doc.kind)
+    : "";
+  doc.requestedNumber = issue || !requested ? undefined : requested;
   doc.status = issue ? "issued" : "draft";
   doc.discountAmount = cents(doc.discountAmount ?? 0) / 100;
   doc.totals = calculate(doc.lines, doc.taxRate, doc.discountAmount);
@@ -305,6 +319,7 @@ export function reviseDocument(original: BusinessDocument): BusinessDocument {
     number: "",
     status: "draft",
     revisionOfId: original.id,
+    requestedNumber: undefined,
     sourceQuotationId: undefined,
     sourceQuotationNumber: undefined,
     linkedInvoiceId: undefined,
@@ -333,6 +348,7 @@ export function convertQuotation(
     terms: `Payment within ${business.paymentDays} days.`,
     notes: business.notes,
     revisionOfId: undefined,
+    requestedNumber: undefined,
     sourceQuotationId: quote.id,
     sourceQuotationNumber: quote.number,
     linkedInvoiceId: undefined,

@@ -67,5 +67,7 @@ Commit and push. Vercel builds and deploys. Its environment variables don’t ch
 | `20261114130000_reminders.sql`                                     | ✅ 2026-11-14 (+ daily job scheduled)       |
 | `20261114140000_reminder_rules.sql`                                | ✅ 2026-11-14                               |
 | `20261120120000_recurring_reminders.sql`                           | ⏳ pending — then redeploy `send-reminders` |
+| `20261202120000_requested_numbers.sql`                             | ⏳ pending (no function redeploy needed)    |
+| `20261202130000_modern_template.sql`                               | ⏳ pending (no function redeploy needed)    |
 
 Functions last deployed: `send-invoice` and `send-reminders` on 2026-11-14.

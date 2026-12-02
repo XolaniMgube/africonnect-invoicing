@@ -38,7 +38,7 @@ export function databaseMessage(error: Failure): string {
     return "Document revisions are not enabled in the database yet. Ask an administrator to apply the document-revisions update. Nothing was saved.";
   if (
     (error.code === "PGRST204" || error.code === "42703") &&
-    /template|secondary_accent|signatory_|closing_message/.test(
+    /template|secondary_accent|signatory_|closing_message|website/.test(
       error.message ?? "",
     )
   )
@@ -65,7 +65,9 @@ export function databaseMessage(error: Failure): string {
     case "23503":
       return "A related record is missing. Refresh the page and try again.";
     case "23514":
-      return "The database rejected these details. Check the form and try again.";
+      return /businesses_template/.test(error.message ?? "")
+        ? "This template isn’t enabled in the database yet. Ask an administrator to apply the latest database update, then save again. Nothing was saved."
+        : "The database rejected these details. Check the form and try again.";
   }
   return `The database could not complete this change. Try again.${error.message ? ` (${error.message})` : ""}`;
 }

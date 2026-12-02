@@ -51,6 +51,7 @@ export type BusinessRow = {
   signatory_name: string;
   signatory_title: string;
   closing_message: string;
+  website?: string;
 };
 
 export type CustomerRow = {
@@ -89,6 +90,7 @@ export type DocumentRow = {
   tax_rate: number;
   discount_amount: number;
   show_item_prices: boolean;
+  requested_number?: string;
   lines: BusinessDocument["lines"];
   snapshot: BusinessDocument["snapshot"];
   subtotal: number;
@@ -135,6 +137,7 @@ export const businessToRow = (b: Business): BusinessRow => ({
   signatory_name: b.signatoryName,
   signatory_title: b.signatoryTitle,
   closing_message: b.closingMessage,
+  website: b.website.trim(),
 });
 
 export const rowToBusiness = (r: BusinessRow): Business => ({
@@ -169,6 +172,7 @@ export const rowToBusiness = (r: BusinessRow): Business => ({
     signatoryName: r.signatory_name ?? undefined,
     signatoryTitle: r.signatory_title ?? undefined,
     closingMessage: r.closing_message ?? undefined,
+    website: r.website ?? undefined,
   }),
 });
 
@@ -230,6 +234,7 @@ export const documentToRow = (d: BusinessDocument): DocumentRow => ({
   tax_rate: d.taxRate,
   discount_amount: d.discountAmount ?? 0,
   show_item_prices: d.showItemPrices ?? true,
+  requested_number: (d.requestedNumber ?? "").trim(),
   lines: d.lines,
   snapshot: d.snapshot,
   subtotal: d.totals.subtotal,
@@ -271,6 +276,8 @@ export function rowToDocument(r: DocumentRow): BusinessDocument {
     updatedAt: s(r.updated_at),
   };
   if (r.revision_of_id) doc.revisionOfId = r.revision_of_id;
+  if (r.requested_number && r.status === "draft")
+    doc.requestedNumber = r.requested_number;
   if (r.source_quotation_id) {
     doc.sourceQuotationId = r.source_quotation_id;
     doc.sourceQuotationNumber = s(r.source_quotation_number);

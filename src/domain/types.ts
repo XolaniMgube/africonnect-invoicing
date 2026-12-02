@@ -87,18 +87,20 @@ export type MailSettings = {
 /** A Staff member allowed to see a super business (Admins see all). */
 export type BusinessAccess = { businessId: string; userId: string };
 /** The look of a business's invoices and quotations (see `domain/templates.ts`). */
-export type DocumentTemplate = "classic" | "executive";
+export type DocumentTemplate = "classic" | "executive" | "modern";
 export type CompanyPreferences = {
   logo: string;
   accent: string;
   template: DocumentTemplate;
-  /** Second colour, used by the Executive template. */
+  /** Second colour: Executive stripes, Modern contact bar. */
   secondaryAccent: string;
   /** Printed under the signature line (Executive). */
   signatoryName: string;
   signatoryTitle: string;
   /** Short line beside the total, e.g. “Thank you for your service!” (Executive). */
   closingMessage: string;
+  /** Optional website, shown on the Modern contact bar. */
+  website: string;
   invoicePrefix: string;
   quotationPrefix: string;
   paymentDays: number;
@@ -175,6 +177,8 @@ export type BusinessDocument = {
   discountAmount: number;
   /** False prints only Description, Qty and Total (no unit price column). */
   showItemPrices: boolean;
+  /** Drafts: the number to use when issued (empty: the next number). */
+  requestedNumber?: string;
   lines: LineItem[];
   snapshot: DocumentSnapshot;
   totals: Totals;

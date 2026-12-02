@@ -393,6 +393,7 @@ export function BusinessForm({
           {text("industry", "Industry")}
           {text("email", "Contact email", true, "email")}
           {text("phone", "Phone")}
+          {text("website", "Website")}
           {text("registration", "Business Registration Number")}
           {text("vat", "VAT registration number")}
         </div>

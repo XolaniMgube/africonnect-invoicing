@@ -23,6 +23,12 @@ export const DOCUMENT_TEMPLATES: {
     description:
       "Two colours, rounded table header and total, payment card, contact footer and signature.",
   },
+  {
+    id: "modern",
+    name: "Modern",
+    description:
+      "Colour ring behind the title, rounded table header, tinted total and banking card, contact bar at the bottom.",
+  },
 ];
 
 /** Defaults for businesses and snapshots saved before templates existed. */
@@ -32,6 +38,7 @@ export const DESIGN_DEFAULTS = {
   signatoryName: "",
   signatoryTitle: "",
   closingMessage: "Thank you for your service!",
+  website: "",
 };
 
 export const templateOf = (b: Pick<Business, "template">): DocumentTemplate =>
@@ -50,5 +57,6 @@ export function withDesignDefaults<T extends Partial<Business>>(
     signatoryName: b.signatoryName ?? "",
     signatoryTitle: b.signatoryTitle ?? "",
     closingMessage: b.closingMessage ?? DESIGN_DEFAULTS.closingMessage,
+    website: b.website ?? "",
   };
 }
