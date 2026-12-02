@@ -13,6 +13,7 @@ import { calculate, money, dateLabel } from "@/domain/documents";
 import { splitDescription } from "./layout";
 import { templateOf } from "@/domain/templates";
 import { ExecutivePage } from "./executive-pdf";
+import { ModernPage } from "./modern-pdf";
 
 // Keep ordinary words whole (no syllable hyphenation), but allow very long
 // unbroken strings such as references or URLs to wrap instead of overflowing.
@@ -261,6 +262,8 @@ export function DocumentPDF({ doc }: { doc: BusinessDocument }) {
     >
       {templateOf(issuer) === "executive" ? (
         <ExecutivePage doc={doc} />
+      ) : templateOf(issuer) === "modern" ? (
+        <ModernPage doc={doc} />
       ) : (
         <ClassicPage doc={doc} />
       )}

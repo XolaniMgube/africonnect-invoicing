@@ -4,14 +4,14 @@ import Image from "next/image";
 import { BusinessMark } from "@/components/ui";
 import { templateOf } from "@/domain/templates";
 import { ExecutivePreview } from "./preview-executive";
+import { ModernPreview } from "./preview-modern";
 
 /** On-screen rendering of a document in its issuer's template. */
 export function DocumentPreview({ doc }: { doc: BusinessDocument }) {
-  return templateOf(doc.snapshot.issuer) === "executive" ? (
-    <ExecutivePreview doc={doc} />
-  ) : (
-    <ClassicPreview doc={doc} />
-  );
+  const template = templateOf(doc.snapshot.issuer);
+  if (template === "executive") return <ExecutivePreview doc={doc} />;
+  if (template === "modern") return <ModernPreview doc={doc} />;
+  return <ClassicPreview doc={doc} />;
 }
 
 /**

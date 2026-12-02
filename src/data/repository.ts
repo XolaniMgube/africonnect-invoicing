@@ -33,7 +33,7 @@ const businessSchema = z.object({
   accent: str.regex(/^#[a-f\d]{6}$/i),
   // Design fields arrived later: older saved records get the defaults.
   template: z
-    .enum(["classic", "executive"])
+    .enum(["classic", "executive", "modern"])
     .catch(DESIGN_DEFAULTS.template)
     .default(DESIGN_DEFAULTS.template),
   secondaryAccent: str
@@ -43,6 +43,7 @@ const businessSchema = z.object({
   signatoryName: str.default(""),
   signatoryTitle: str.default(""),
   closingMessage: str.default(DESIGN_DEFAULTS.closingMessage),
+  website: str.default(""),
   invoicePrefix: str,
   quotationPrefix: str,
   paymentDays: num.int().min(0).max(365),
@@ -99,6 +100,7 @@ const schema = z.object({
       taxRate: num,
       discountAmount: num.min(0).default(0),
       showItemPrices: z.boolean().default(true),
+      requestedNumber: str.optional(),
       lines: z.array(lineSchema),
       snapshot: z.object({ issuer: businessSchema, customer: customerSchema }),
       totals: z.object({ subtotal: num, tax: num, total: num }),

@@ -38,6 +38,8 @@ import {
   endDateFor,
   money,
   nextNumber,
+  NUMBER_MAX,
+  numberTaken,
   reviseDocument,
   validateDocument,
 } from "@/domain/documents";
@@ -166,7 +168,8 @@ function Editor({
               doc.snapshot.customer,
           },
         }),
-    number: readOnly ? doc.number : "",
+    // A draft shows the number it will get if one was typed.
+    number: readOnly ? doc.number : (doc.requestedNumber ?? "").trim(),
   };
   const totals = calculate(doc.lines, doc.taxRate, doc.discountAmount);
   const title = kind === "invoice" ? "Invoice" : "Quotation";
@@ -177,6 +180,10 @@ function Editor({
     if (saving) return;
     const toSave = { ...liveDoc, number: "" };
     const validation = validateDocument(toSave);
+    const requested = (doc.requestedNumber ?? "").trim();
+    const taken =
+      requested && numberTaken(db!.documents, { ...toSave, number: requested });
+    if (taken) validation.push(taken);
 
     if (validation.length) {
       setErrors(validation);
@@ -477,9 +484,16 @@ function Editor({
                           ? "Invoice number"
                           : "Quotation number"
                       }
-                      hint="Assigned on issue. Drafts do not reserve numbers; this estimate may change if another document is issued first."
+                      hint={`Leave empty for the next number (${suggested}), assigned on issue. Or type the number to use, e.g. to continue from a client’s own numbering; later documents continue from it.`}
                     >
-                      <input value={suggested} readOnly />
+                      <input
+                        value={doc.requestedNumber ?? ""}
+                        placeholder={suggested}
+                        maxLength={NUMBER_MAX}
+                        onChange={(e) =>
+                          set({ requestedNumber: e.target.value })
+                        }
+                      />
                     </Field>
                   </div>
                   <Field
@@ -545,10 +559,12 @@ function Editor({
                           <Trash2 size={17} />
                         </button>
                       </div>
-                      {/* Descriptions are no longer added; a line that
-                          already has one (older drafts and conversions) keeps
-                          it editable so it is never printed unseen. */}
-                      {l.description && (
+                      {/* Super businesses describe their lines (catalogue
+                          descriptions are copied in). Elsewhere descriptions
+                          are no longer added; a line that already has one
+                          (older drafts and conversions) keeps it editable so
+                          it is never printed unseen. */}
+                      {(l.description || business.isSuper) && (
                         <Field label="Description">
                           <textarea
                             rows={2}
@@ -816,7 +832,9 @@ function Editor({
                       id: crypto.randomUUID(),
                       referenceId: item.id,
                       name: item.name,
-                      description: "",
+                      // Super businesses print the catalogue description
+                      // (editable on the line); others start it empty.
+                      description: business.isSuper ? item.description : "",
                       unit: item.unit,
                       quantity: 1,
                       price: item.price,

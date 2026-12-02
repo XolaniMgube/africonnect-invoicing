@@ -54,5 +54,7 @@ export function validateBusiness(business: Business): string[] {
     ["Signatory title", business.signatoryTitle],
   ])
     if (value.length > 60) errors.push(`${label}: use 60 characters or fewer.`);
+  if (business.website.trim().length > 100)
+    errors.push("Website: use 100 characters or fewer.");
   return errors;
 }

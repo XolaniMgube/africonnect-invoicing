@@ -472,9 +472,10 @@ test("drafts without prefixes receive numbers only when issued", async ({
   await expect(page.getByText("Business profile saved.")).toBeVisible();
   for (let i = 0; i < 2; i++) {
     await page.goto("/businesses/glen/documents/new?kind=invoice");
+    // Empty means "the next number", shown as the placeholder.
     await expect(
       page.getByLabel("Invoice number", { exact: true }),
-    ).toHaveValue("0004");
+    ).toHaveAttribute("placeholder", "0004");
     await pickCustomer(page, "Mahlangu Property Group");
     await page.getByRole("button", { name: "Add custom line" }).click();
     await page.getByLabel("Line 1 name").fill("Work");
@@ -826,6 +827,62 @@ test("businesses choose a document template; issued documents keep theirs", asyn
   await page
     .locator(".exec-paper:visible")
     .screenshot({ path: "test-results/executive-phone.png" });
+});
+test("the Modern template shows the ring, tinted total and contact bar", async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto("/businesses/glen/settings");
+  await page.locator(".template-option", { hasText: "Modern" }).click();
+  await expect(page.getByRole("radio", { name: /Modern/ })).toBeChecked();
+  await page.getByLabel("Main colour").fill("#f97316");
+  await page.getByLabel("Contact bar colour").fill("#0b2a3b");
+  await page.getByLabel("Website").fill("www.glen.example");
+  // Executive's signature fields don't apply to Modern.
+  await expect(page.getByLabel("Signatory name")).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Save business", exact: true })
+    .click();
+  await expect(page.getByText("Business profile saved.")).toBeVisible();
+  const saved = await storage(page);
+  expect(
+    saved.businesses.find((b: { id: string }) => b.id === "glen"),
+  ).toMatchObject({ template: "modern", website: "www.glen.example" });
+
+  await page.goto("/documents/glen-doc-1");
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  const paper = page.getByRole("dialog").locator(".mod-paper");
+  await expect(paper).toContainText("INVOICE TO:");
+  await expect(paper).toContainText("GRAND TOTAL");
+  await expect(paper).toContainText("BANKING DETAILS:");
+  await expect(paper.locator(".mod-bar")).toContainText("www.glen.example");
+  // Ring and title lines, with the business registration above the number.
+  await expect(paper.locator(".mod-crown")).toBeVisible();
+  await expect(paper.locator(".mod-crown")).toContainText(
+    /Reg No : .+Invoice No : Assigned on issue/,
+  );
+  await paper.screenshot({ path: "test-results/modern-preview.png" });
+  const download = page.waitForEvent("download");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Download PDF", exact: true })
+    .click();
+  const file = "test-results/modern-invoice.pdf";
+  await (await download).saveAs(file);
+  const pdf = await fs.readFile(file);
+  expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+  expect(pdf.includes("Poppins")).toBe(true);
+
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(paper).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await paper.screenshot({ path: "test-results/modern-phone.png" });
 });
 test("the Templates page previews each template with sample details", async ({
   page,
@@ -1461,4 +1518,88 @@ test("repeating reminders schedule their next one; cancelling stops the repeat",
   await expect(panel.locator(".badge", { hasText: "Scheduled" })).toHaveCount(
     0,
   );
+});
+test("super businesses copy catalogue descriptions onto quote and invoice lines", async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto("/admin");
+  await page.getByLabel("Super business: Glen Zamba Construction").check();
+  await expect(page.getByText("is now a super business.")).toBeVisible();
+
+  await page.goto("/businesses/glen/documents/new?kind=quotation");
+  await pickCustomer(page, "Mahlangu Property Group");
+  await page.getByRole("button", { name: "From catalogue" }).click();
+  await page.getByRole("button", { name: /Site preparation/ }).click();
+  const description = page
+    .getByLabel("Description", { exact: true })
+    .filter({ visible: true });
+  await expect(description).toHaveValue("Ground clearing and preparation");
+  // Editable on the line, without changing the catalogue.
+  await description.fill("Ground clearing, levelling and preparation");
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(page.getByRole("dialog").locator("tbody")).toContainText(
+    "Ground clearing, levelling and preparation",
+  );
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await page.goto("/businesses/glen/items");
+  await expect(page.locator("tbody:visible")).toContainText(
+    "Ground clearing and preparation",
+  );
+
+  // Ordinary businesses keep lines without descriptions.
+  await page.goto("/businesses/green/documents/new?kind=invoice");
+  await pickCustomer(page, "Willow Ridge Estate");
+  await page.getByRole("button", { name: "From catalogue" }).click();
+  await page.getByRole("button", { name: /Garden maintenance/ }).click();
+  await expect(
+    page.getByLabel("Description", { exact: true }).filter({ visible: true }),
+  ).toHaveCount(0);
+});
+test("a draft can choose its number; the next continues from it", async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto("/businesses/glen/documents/new?kind=quotation");
+  await pickCustomer(page, "Mahlangu Property Group");
+  await page.getByRole("button", { name: "Add custom line" }).click();
+  await page.getByLabel("Line 1 name").fill("Consulting");
+  await page.getByLabel("Unit price (R)").fill("500");
+  const number = page
+    .getByLabel("Quotation number", { exact: true })
+    .filter({ visible: true });
+  await expect(number).toHaveValue("");
+  await expect(number).toHaveAttribute("placeholder", "GZ-QUO-0002");
+  await number.fill("GZ-QUO-0015");
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("GZ-QUO-0015");
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await page
+    .getByRole("button", { name: "Issue quotation", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Confirm & issue" }).click();
+  await expect(
+    page.getByRole("heading", { name: "GZ-QUO-0015", exact: true }),
+  ).toBeVisible();
+
+  // The next one continues from it; an issued number can't be reused.
+  await page.goto("/businesses/glen/documents/new?kind=quotation");
+  await pickCustomer(page, "Mahlangu Property Group");
+  await page.getByRole("button", { name: "Add custom line" }).click();
+  await page.getByLabel("Line 1 name").fill("More consulting");
+  await page.getByLabel("Unit price (R)").fill("100");
+  await expect(number).toHaveAttribute("placeholder", "GZ-QUO-0016");
+  await number.fill("GZ-QUO-0015");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page.locator(".form-error:visible")).toContainText(
+    "GZ-QUO-0015 is already used",
+  );
+  await number.fill("");
+  await page
+    .getByRole("button", { name: "Issue quotation", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Confirm & issue" }).click();
+  await expect(
+    page.getByRole("heading", { name: "GZ-QUO-0016", exact: true }),
+  ).toBeVisible();
 });

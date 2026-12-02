@@ -45,6 +45,7 @@ select * from jsonb_populate_recordset(null::public.businesses, $seed$
   "signatory_name": "",
   "signatory_title": "",
   "closing_message": "Thank you for your service!",
+  "website": "",
   "created_at": "2026-11-01T08:00:00Z",
   "updated_at": "2026-11-01T08:00:00Z"
  },
@@ -83,6 +84,7 @@ select * from jsonb_populate_recordset(null::public.businesses, $seed$
   "signatory_name": "",
   "signatory_title": "",
   "closing_message": "Thank you for your service!",
+  "website": "",
   "created_at": "2026-11-01T08:00:00Z",
   "updated_at": "2026-11-01T08:00:00Z"
  },
@@ -121,6 +123,7 @@ select * from jsonb_populate_recordset(null::public.businesses, $seed$
   "signatory_name": "",
   "signatory_title": "",
   "closing_message": "Thank you for your service!",
+  "website": "",
   "created_at": "2026-11-01T08:00:00Z",
   "updated_at": "2026-11-01T08:00:00Z"
  },
@@ -159,6 +162,7 @@ select * from jsonb_populate_recordset(null::public.businesses, $seed$
   "signatory_name": "",
   "signatory_title": "",
   "closing_message": "Thank you for your service!",
+  "website": "",
   "created_at": "2026-11-01T08:00:00Z",
   "updated_at": "2026-11-01T08:00:00Z"
  }
@@ -377,6 +381,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 15,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -408,6 +413,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-gz.png",
     "invoicePrefix": "GZ-INV",
     "quotationPrefix": "GZ-QUO",
@@ -472,6 +478,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 15,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -503,6 +510,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-gz.png",
     "invoicePrefix": "GZ-INV",
     "quotationPrefix": "GZ-QUO",
@@ -567,6 +575,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 15,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -832,6 +841,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-gz.png",
     "invoicePrefix": "GZ-INV",
     "quotationPrefix": "GZ-QUO",
@@ -896,6 +906,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 15,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -927,6 +938,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-gz.png",
     "invoicePrefix": "GZ-INV",
     "quotationPrefix": "GZ-QUO",
@@ -991,6 +1003,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 15,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -1022,6 +1035,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-gz.png",
     "invoicePrefix": "GZ-INV",
     "quotationPrefix": "GZ-QUO",
@@ -1086,6 +1100,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 0,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -1117,6 +1132,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-gg.png",
     "invoicePrefix": "GG-INV",
     "quotationPrefix": "GG-QUO",
@@ -1181,6 +1197,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 0,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -1212,6 +1229,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-gg.png",
     "invoicePrefix": "GG-INV",
     "quotationPrefix": "GG-QUO",
@@ -1276,6 +1294,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 0,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -1307,6 +1326,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-gg.png",
     "invoicePrefix": "GG-INV",
     "quotationPrefix": "GG-QUO",
@@ -1371,6 +1391,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 0,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -1402,6 +1423,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-gg.png",
     "invoicePrefix": "GG-INV",
     "quotationPrefix": "GG-QUO",
@@ -1466,6 +1488,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 0,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -1497,6 +1520,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-gg.png",
     "invoicePrefix": "GG-INV",
     "quotationPrefix": "GG-QUO",
@@ -1561,6 +1585,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 15,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -1592,6 +1617,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-nc.png",
     "invoicePrefix": "NC-INV",
     "quotationPrefix": "NC-QUO",
@@ -1656,6 +1682,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 15,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -1687,6 +1714,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-nc.png",
     "invoicePrefix": "NC-INV",
     "quotationPrefix": "NC-QUO",
@@ -1751,6 +1779,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 15,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -1782,6 +1811,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-nc.png",
     "invoicePrefix": "NC-INV",
     "quotationPrefix": "NC-QUO",
@@ -1846,6 +1876,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 15,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -1877,6 +1908,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-nc.png",
     "invoicePrefix": "NC-INV",
     "quotationPrefix": "NC-QUO",
@@ -1941,6 +1973,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "tax_rate": 15,
   "discount_amount": 0,
   "show_item_prices": true,
+  "requested_number": "",
   "lines": [
    {
     "id": "line-0",
@@ -1972,6 +2005,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "signatoryName": "",
     "signatoryTitle": "",
     "closingMessage": "Thank you for your service!",
+    "website": "",
     "logo": "/demo-nc.png",
     "invoicePrefix": "NC-INV",
     "quotationPrefix": "NC-QUO",

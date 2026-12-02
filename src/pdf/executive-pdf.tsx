@@ -15,7 +15,7 @@ import { splitDescription } from "./layout";
 
 /** The same bundled files the on-screen preview uses (public/fonts). */
 let fontsRegistered = false;
-function registerFonts() {
+export function registerFonts() {
   if (fontsRegistered) return;
   const base = typeof window === "undefined" ? "" : window.location.origin;
   Font.register({

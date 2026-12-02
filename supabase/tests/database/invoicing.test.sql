@@ -3,7 +3,7 @@
 -- that is rolled back, so no test data is left behind.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(130);
+select plan(137);
 
 -- People: one employee, one signed-in user who is not an employee.
 insert into auth.users (id, email) values
@@ -72,6 +72,17 @@ select throws_ok(
   $$update public.businesses set template = 'fancy'
     where id = '10000000-0000-4000-8000-000000000002'$$,
   '23514', null, 'only known templates are accepted');
+select lives_ok(
+  $$update public.businesses set template = 'modern', website = 'www.example.co.za'
+    where id = '10000000-0000-4000-8000-000000000002'$$,
+  'a business can switch to the Modern template with a website');
+select is(
+  (select website from public.businesses where id = '10000000-0000-4000-8000-000000000001'),
+  '', 'the website is optional');
+select throws_ok(
+  $$update public.businesses set website = repeat('w', 101)
+    where id = '10000000-0000-4000-8000-000000000002'$$,
+  '23514', null, 'the website has at most 100 characters');
 
 insert into public.customers (id, business_id, name) values
   ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'Customer A'),
@@ -96,7 +107,7 @@ returns void language sql as $$
     'document_date', '2026-11-05',
     'end_date', '2026-12-05',
     'terms', '', 'notes', '',
-    'tax_rate', 15, 'discount_amount', 0, 'show_item_prices', true,
+    'tax_rate', 15, 'discount_amount', 0, 'show_item_prices', true, 'requested_number', '',
     'lines', '[{"id":"l1","name":"Work","description":"","unit":"Item","quantity":1,"price":100}]'::jsonb,
     'snapshot', '{"issuer":{"id":"10000000-0000-4000-8000-000000000001"},"customer":{"id":"20000000-0000-4000-8000-000000000001"}}'::jsonb,
     'subtotal', 100, 'tax', 15, 'total', 115,
@@ -623,6 +634,27 @@ select throws_ok($$insert into public.reminders (id, document_id, business_id, s
 select throws_ok($$insert into public.reminders (id, document_id, business_id, send_on, recipients, subject, repeat_kind, repeat_every, repeat_until)
     values ('50000000-0000-4000-8000-000000000012', '30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', public.sa_today() + 1, '{a@b.co}', 'R', 'days', 7, public.sa_today())$$,
   '23514', null, 'a repeat cannot end before it starts');
+reset role;
+
+-- ─── Choosing the number ───
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000003","role":"authenticated"}';
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000003';
+select lives_ok(
+  $$select pg_temp.new_doc('30000000-0000-4000-8000-000000000060', 'invoice',
+      '{"status":"issued","requested_number":" 0015 "}')$$,
+  'a draft can be issued with a chosen number');
+select is(
+  (select number from public.documents where id = '30000000-0000-4000-8000-000000000060'),
+  '0015', 'the chosen number is used (trimmed)');
+select pg_temp.new_doc('30000000-0000-4000-8000-000000000061', 'invoice', '{"status":"issued"}');
+select is(
+  (select number from public.documents where id = '30000000-0000-4000-8000-000000000061'),
+  '0016', 'later documents continue from the chosen number');
+select throws_ok(
+  $$select pg_temp.new_doc('30000000-0000-4000-8000-000000000062', 'invoice',
+      '{"status":"issued","requested_number":"0015"}')$$,
+  'P0001', null, 'a chosen number cannot repeat an issued one');
 reset role;
 
 -- ─── Logo storage ───

@@ -57,7 +57,44 @@ export function Thumbnail({
   return (
     <svg viewBox="0 0 60 80" aria-hidden="true" className="template-thumb">
       <rect width="60" height="80" fill="#fafafa" />
-      {id === "executive" ? (
+      {id === "modern" ? (
+        <>
+          <circle
+            cx="53"
+            cy="3"
+            r="15"
+            fill="none"
+            stroke={accent}
+            strokeWidth="5"
+          />
+          <rect x="6" y="7" width="12" height="7" rx="1.5" fill={accent} />
+          <rect x="6" y="24" width="14" height="1.6" fill="#9aa39a" />
+          <rect x="6" y="29" width="48" height="4" rx="1.5" fill={accent} />
+          {[36, 40, 44].map((y) => (
+            <rect key={y} x="8" y={y} width="20" height="1.2" fill="#c6ccc4" />
+          ))}
+          <rect
+            x="6"
+            y="48"
+            width="48"
+            height="4"
+            rx="1.5"
+            fill={accent}
+            opacity="0.2"
+          />
+          <rect
+            x="6"
+            y="56"
+            width="24"
+            height="10"
+            rx="1.5"
+            fill={accent}
+            opacity="0.2"
+          />
+          <rect x="0" y="73" width="60" height="7" fill={accent} />
+          <rect x="4" y="74.5" width="52" height="4" rx="2" fill={secondary} />
+        </>
+      ) : id === "executive" ? (
         <>
           <rect x="6" y="6" width="14" height="6" rx="1" fill={accent} />
           <rect x="38" y="6" width="16" height="4" fill={accent} />
@@ -111,8 +148,12 @@ export function TemplateFields({
 }) {
   const [previewing, setPreviewing] = useState(false);
   const template = templateOf(form);
-  const color = (key: "accent" | "secondaryAccent", label: string) => (
-    <Field label={label}>
+  const color = (
+    key: "accent" | "secondaryAccent",
+    label: string,
+    hint?: string,
+  ) => (
+    <Field label={label} hint={hint}>
       <div className="color-field">
         <input
           type="color"
@@ -177,8 +218,14 @@ export function TemplateFields({
       <div className="form-grid">
         {color(
           "accent",
-          template === "executive" ? "Main colour" : "Document accent colour",
+          template === "classic" ? "Document accent colour" : "Main colour",
         )}
+        {template === "modern" &&
+          color(
+            "secondaryAccent",
+            "Contact bar colour",
+            "The bar shows the website, phone and email from the details above.",
+          )}
         {template === "executive" && (
           <>
             {color("secondaryAccent", "Second colour")}

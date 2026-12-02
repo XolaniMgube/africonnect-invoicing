@@ -6,7 +6,9 @@ import {
   calculate,
   clone,
   convertQuotation,
+  dateLabel,
   endDateFor,
+  money,
   nextNumber,
   reviseDocument,
   saveDocument,
@@ -26,7 +28,12 @@ import {
   upsertRecord,
 } from "../src/data/repository";
 import { validateBusiness } from "../src/domain/businesses";
-import { splitDescription } from "../src/pdf/layout";
+import {
+  modernAmounts,
+  modernHeading,
+  splitDescription,
+  tint,
+} from "../src/pdf/layout";
 import {
   businessToRow,
   customerToRow,
@@ -321,6 +328,7 @@ test("document templates: defaults for older records, validation and snapshots",
     "signatory_name",
     "signatory_title",
     "closing_message",
+    "website",
   ])
     delete row[key];
   assert.deepEqual(rowToBusiness(row as never), {
@@ -349,14 +357,26 @@ test("document templates: defaults for older records, validation and snapshots",
       secondaryAccent: "gold",
       closingMessage: "x".repeat(81),
       signatoryTitle: "y".repeat(61),
+      website: "w".repeat(101),
     }),
     [
       "Choose a document template.",
       "Choose a valid second document colour.",
       "Keep the closing message to 80 characters or fewer.",
       "Signatory title: use 60 characters or fewer.",
+      "Website: use 100 characters or fewer.",
     ],
   );
+  assert.deepEqual(
+    validateBusiness({
+      ...db.businesses[0],
+      template: "modern",
+      website: "www.example.co.za",
+    }),
+    [],
+  );
+  assert.equal(loaded.businesses[0].website, "");
+  assert.equal(templateOf({ template: "modern" }), "modern");
   // Issuing copies the template; changing the business later doesn't alter it.
   let next = upsertBusiness(db, executive);
   const draft = next.documents.find(
@@ -901,6 +921,48 @@ test("repeating reminders: checks and the next one in the series", () => {
   assert.equal(oneOff.repeatEvery, undefined);
   assert.equal(nextInSeries(oneOff), null);
 });
+test("a draft can choose its number; later ones continue from it", () => {
+  let db = createFixtures();
+  const drafts = db.documents.filter(
+    (d) =>
+      d.businessId === "glen" && d.kind === "invoice" && d.status === "draft",
+  );
+  const draft = drafts[0];
+  // Saved as a draft, the chosen number is kept (and sent to the database).
+  db = saveDocument(db, { ...draft, requestedNumber: " GZ-INV-0015 " });
+  let saved = db.documents.find((d) => d.id === draft.id)!;
+  assert.equal(saved.number, "");
+  assert.equal(saved.requestedNumber, "GZ-INV-0015");
+  assert.equal(documentToRow(saved).requested_number, "GZ-INV-0015");
+  assert.equal(
+    rowToDocument(documentToRow(saved)).requestedNumber,
+    "GZ-INV-0015",
+  );
+  // Issued: the chosen number, then the next automatic one continues from it.
+  db = saveDocument(db, saved, true);
+  saved = db.documents.find((d) => d.id === draft.id)!;
+  assert.equal(saved.number, "GZ-INV-0015");
+  assert.equal(saved.requestedNumber, undefined);
+  assert.equal(
+    nextNumber(db.documents, db.businesses[0], "invoice"),
+    "GZ-INV-0016",
+  );
+  // A number already issued can't be chosen again.
+  const other = {
+    ...blankDocument(db.businesses[0], "invoice", db.customers[0]),
+    lines: draft.lines,
+  };
+  assert.throws(
+    () => saveDocument(db, { ...other, requestedNumber: "GZ-INV-0015" }),
+    /already used/,
+  );
+  assert.throws(
+    () => saveDocument(db, { ...other, requestedNumber: "x".repeat(41) }),
+    /at most 40 characters/,
+  );
+  // Revisions start without a chosen number.
+  assert.equal(reviseDocument(saved).requestedNumber, undefined);
+});
 test("invalid dates, prices, quantities, tax and missing issuer details are rejected", () => {
   const db = createFixtures();
   const doc = clone(db.documents[0]);
@@ -1246,4 +1308,62 @@ test("invalid discounts are rejected and old records default to zero without cha
     loaded.documents.map((d) => d.totals),
     db.documents.map((d) => d.totals),
   );
+});
+test("Modern template helpers: tinted colours and free lines", () => {
+  assert.equal(tint("#F97316", 1), "#f97316");
+  assert.equal(tint("#F97316", 0), "#ffffff");
+  assert.equal(tint("#000000", 0.16), "#d6d6d6");
+  const line = {
+    id: "l",
+    name: "Logo cleanup",
+    description: "",
+    unit: "Item",
+    quantity: 1,
+    price: 0,
+  };
+  assert.deepEqual(modernAmounts(line, true), {
+    price: "Included",
+    total: "*",
+  });
+  assert.deepEqual(modernAmounts(line, false).total, "Included");
+  assert.deepEqual(modernAmounts({ ...line, quantity: 2, price: 100 }, true), {
+    price: money(100),
+    total: money(200),
+  });
+});
+test("Modern heading: registration above the number, draft stamp last", () => {
+  const doc = {
+    kind: "invoice" as const,
+    number: "LC0025",
+    date: "2026-09-30",
+    status: "issued",
+    snapshot: { issuer: { registration: "2023/123456/07" } },
+  };
+  assert.deepEqual(
+    modernHeading(doc).map((l) => l.text),
+    [
+      "INVOICE",
+      "Reg No : 2023/123456/07",
+      "Invoice No : LC0025",
+      `Date: ${dateLabel("2026-09-30")}`,
+    ],
+  );
+  const lines = modernHeading({
+    ...doc,
+    kind: "quotation",
+    number: "",
+    status: "draft",
+    snapshot: { issuer: { registration: " " } },
+  });
+  assert.deepEqual(
+    lines.map((l) => l.text),
+    [
+      "QUOTATION",
+      "Quotation No : Assigned on issue",
+      `Date: ${dateLabel("2026-09-30")}`,
+      "DRAFT · NOT ISSUED",
+    ],
+  );
+  // Each line sits below the previous one.
+  assert.ok(lines.every((l, i) => !i || l.top > lines[i - 1].top));
 });
