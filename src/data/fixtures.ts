@@ -98,10 +98,11 @@ export function createFixtures(): Database {
       archived: false,
       isSuper: false,
       emailFrom: "",
-      autoReminders: false,
-      reminderOffsets: [0, 7, 14],
+      defaultCc: [],
       paymentDays: 30,
       validityDays: 14,
+      paymentTerms: "Payment within 30 days.",
+      quotationTerms: "Quotation valid for 14 days.",
       notes:
         "Thank you for choosing us. All details in this example are fictional.",
     }),
@@ -240,7 +241,9 @@ export function createFixtures(): Database {
             : `${kind === "invoice" ? b.invoicePrefix : b.quotationPrefix}-${String(kind === "invoice" ? j + 1 : j - 2).padStart(4, "0")}`,
         status: j === 1 || j === 4 ? "draft" : "issued",
         date: `2026-11-0${4 - (j % 4)}`,
-        endDate: kind === "invoice" ? "2026-12-04" : "2026-11-18",
+        // Far-future due dates: the demo invoices never turn overdue by
+        // themselves (tests set a due date when they need one).
+        endDate: kind === "invoice" ? "2099-12-04" : "2026-11-18",
         terms:
           kind === "invoice"
             ? "Payment within 30 days."
@@ -272,5 +275,6 @@ export function createFixtures(): Database {
     emails: [],
     mailSettings: [],
     reminders: [],
+    versions: [],
   };
 }

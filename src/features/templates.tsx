@@ -38,13 +38,14 @@ const SAMPLE_BUSINESS: Business = {
   archived: false,
   isSuper: false,
   emailFrom: "",
-  autoReminders: false,
-  reminderOffsets: [0, 7, 14],
+  defaultCc: [],
   taxRate: 15,
   invoicePrefix: "INV",
   quotationPrefix: "QUO",
   paymentDays: 30,
   validityDays: 14,
+  paymentTerms: "Payment within 30 days.",
+  quotationTerms: "Quotation valid for 14 days.",
   notes: "",
 };
 

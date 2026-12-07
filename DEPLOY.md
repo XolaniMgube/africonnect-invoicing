@@ -55,19 +55,25 @@ Commit and push. Vercel builds and deploys. Its environment variables don’t ch
 ## One-time setup already done
 
 - First Admin set (`public.employees.role = 'admin'`).
-- Daily reminders job: `select public.schedule_daily_reminders('https://yranutsmetnljrxqfwoo.supabase.co');` — runs at 12:00 SAST; see **Integrations → Cron**. Only re-run it if the job is deleted (running it again just replaces the schedule).
+- Daily reminders job: `select public.schedule_daily_reminders('https://yranutsmetnljrxqfwoo.supabase.co');` — runs every 5 minutes (sending reminders due at 08:00 SAST, or every 5 minutes for testing; switched from daily by `20261205120000_reminders_and_versions.sql`); see **Integrations → Cron**. Only re-run it if the job is deleted (running it again just replaces the schedule).
 - Mail settings (Afrihost mailbox, port 465) entered per super business in the app.
 
 ## Migration log (production)
 
-| Migration                                                          | Applied                                     |
-| ------------------------------------------------------------------ | ------------------------------------------- |
-| `20261105120000_invoicing_schema.sql` … `20261113150000_email.sql` | ✅ before 2026-11-14                        |
-| `20261114120000_mail_settings.sql`                                 | ✅ 2026-11-14                               |
-| `20261114130000_reminders.sql`                                     | ✅ 2026-11-14 (+ daily job scheduled)       |
-| `20261114140000_reminder_rules.sql`                                | ✅ 2026-11-14                               |
-| `20261120120000_recurring_reminders.sql`                           | ⏳ pending — then redeploy `send-reminders` |
-| `20261202120000_requested_numbers.sql`                             | ⏳ pending (no function redeploy needed)    |
-| `20261202130000_modern_template.sql`                               | ⏳ pending (no function redeploy needed)    |
+| Migration                                                          | Applied                                                        |
+| ------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `20261105120000_invoicing_schema.sql` … `20261113150000_email.sql` | ✅ before 2026-11-14                                           |
+| `20261114120000_mail_settings.sql`                                 | ✅ 2026-11-14                                                  |
+| `20261114130000_reminders.sql`                                     | ✅ 2026-11-14 (+ daily job scheduled)                          |
+| `20261114140000_reminder_rules.sql`                                | ✅ 2026-11-14                                                  |
+| `20261120120000_recurring_reminders.sql`                           | ✅ 2026-12-04                                                  |
+| `20261202120000_requested_numbers.sql`                             | ⏳ pending (no function redeploy needed)                       |
+| `20261202130000_modern_template.sql`                               | ✅ by 2026-12-04                                               |
+| `20261204120000_default_cc.sql`                                    | ✅ 2026-12-04                                                  |
+| `20261205120000_reminders_and_versions.sql`                        | ⏳ pending — then redeploy `send-reminders` and `send-invoice` |
+| `20261207120000_morning_reminders_sent_copy.sql`                   | ⏳ pending — then redeploy `send-invoice` and `send-reminders` |
+| `20261208120000_edit_issued_documents.sql`                         | ⏳ pending — then redeploy `send-invoice` and `send-reminders` |
+| `20261209120000_lock_emailed_invoices.sql`                         | ⏳ pending (no function redeploy needed)                       |
+| `20261210120000_default_terms.sql`                                 | ⏳ pending (no function redeploy needed)                       |
 
-Functions last deployed: `send-invoice` and `send-reminders` on 2026-11-14.
+Functions last deployed: `send-invoice` on 2026-11-14 (unchanged since); `send-reminders` on 2026-12-04.

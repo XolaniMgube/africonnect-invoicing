@@ -1,21 +1,25 @@
 "use client";
 import { useState } from "react";
-import { BellRing, Pause, Play, Send, X } from "lucide-react";
+import { BellRing, Pause, Pencil, Play, Send, X } from "lucide-react";
 import { useData } from "@/components/provider";
 import { Badge, Button, Field, Modal } from "@/components/ui";
 import { dateLabel } from "@/domain/documents";
 import {
   REMINDER_LABELS,
-  autoReminderPlan,
-  offsetLabel,
+  REPEAT_CHOICES,
+  activeReminder,
   amounts,
-  dueDateOf,
+  currentInvoice,
   isCancelled,
+  repeatValue,
   saToday,
   supersededBy,
   tracksPayments,
+  wasEmailed,
+  type ReminderChanges,
 } from "@/domain/receivables";
-import type { BusinessDocument } from "@/domain/types";
+import type { BusinessDocument, Reminder } from "@/domain/types";
+import { CcField, ccAddresses, defaultCcFor, type CcValue } from "./cc-field";
 import {
   defaultReminderMessage,
   defaultReminderSubject,
@@ -23,65 +27,102 @@ import {
   validateSendRequest,
 } from "../../supabase/functions/_shared/invoice-email";
 import {
-  MAX_REPEAT_EVERY,
+  SEND_TIME,
+  addDays,
   describeRepeat,
+  firstSendAt,
+  saDateOf,
   type RepeatKind,
 } from "../../supabase/functions/_shared/working-days";
 
+/** A new reminder starts this many days after the day it's set (changeable). */
+const DEFAULT_START_DAYS = 7;
+
+type Form = {
+  /** Set when editing the active reminder. */
+  id?: string;
+  startDate: string;
+  repeat: string;
+  to: string;
+  cc: CcValue;
+  subject: string;
+  message: string;
+};
+
+const clock = new Intl.DateTimeFormat("en-ZA", {
+  timeZone: "Africa/Johannesburg",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/** e.g. "5 Dec 2026 at 08:00" (South African time). */
+export const whenLabel = (iso: string) =>
+  `${dateLabel(saDateOf(iso))} at ${clock.format(new Date(iso))}`;
+
+const repeatLabel = (r: Pick<Reminder, "repeatKind" | "repeatEvery">) =>
+  r.repeatKind === "none"
+    ? "No repeat"
+    : describeRepeat(r.repeatKind, r.repeatEvery);
+
+/** "working_days:3" → kind and interval (older choices included). */
+function parseRepeat(value: string): {
+  repeatKind: RepeatKind;
+  repeatEvery?: number;
+} {
+  if (value === "none") return { repeatKind: "none" };
+  const [kind, every] = value.split(":");
+  return { repeatKind: kind as RepeatKind, repeatEvery: Number(every) };
+}
+
 /**
- * Payment reminders for an issued invoice of a super business. Everyone who
- * can see the invoice sees them; only Admins schedule, cancel or send now.
+ * Payment reminders for an issued invoice of a super business, shown once
+ * the invoice has been emailed. An invoice has one reminder at a time: it
+ * can be edited, paused, resumed, sent now or cancelled, and a new one set
+ * once it's finished. Everyone who can see the invoice sees them; only
+ * Admins change them.
  */
 export function RemindersPanel({ doc }: { doc: BusinessDocument }) {
   const {
     db,
     employee,
     scheduleReminder,
+    updateReminder,
+    setReminderPaused,
     cancelReminder,
-    setAutoRemindersPaused,
     sendReminderNow,
     notify,
     backend,
   } = useData();
-  const [form, setForm] = useState<{
-    sendOn: string;
-    repeat: RepeatKind;
-    every: string;
-    until: string;
-    to: string;
-    cc: string;
-    subject: string;
-    message: string;
-  } | null>(null);
+  const [form, setForm] = useState<Form | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState("");
   if (!db || !tracksPayments(db, doc) || supersededBy(db, doc)) return null;
-  const admin = employee?.role === "admin";
-  const business = db.businesses.find((b) => b.id === doc.businessId)!;
   const reminders = db.reminders
     .filter((r) => r.documentId === doc.id)
-    .sort((a, b) => b.sendOn.localeCompare(a.sendOn));
+    .sort((a, b) => b.sendAt.localeCompare(a.sendAt));
+  // Reminders follow up an emailed invoice.
+  if (!wasEmailed(db, doc) && !reminders.length) return null;
+  const admin = employee?.role === "admin";
+  const business = db.businesses.find((b) => b.id === doc.businessId)!;
+  const active = activeReminder(db, doc);
+  const history = reminders.filter((r) => r.id !== active?.id);
   const owing =
     !isCancelled(db, doc) && amounts(db, doc).balance > 0 && !business.archived;
   const today = saToday();
-  const plan = autoReminderPlan(db, doc, today);
-  const manual = reminders.filter((r) => r.ruleOffset === undefined);
 
-  function open() {
+  function openNew() {
     const customer = doc.snapshot.customer;
-    const due = dueDateOf(db!, doc);
+    // The number it goes out with now (updated once payments are recorded).
+    const number = currentInvoice(db!, doc).number;
     setErrors([]);
     setForm({
-      // On the due date if it's still ahead, otherwise today.
-      sendOn: due > today ? due : today,
+      startDate: addDays(today, DEFAULT_START_DAYS),
       repeat: "none",
-      every: "7",
-      until: "",
       to: customer.email,
-      cc: "",
-      subject: defaultReminderSubject(doc.number, business.name),
+      cc: defaultCcFor(business, customer.email),
+      subject: defaultReminderSubject(number, business.name),
       message: defaultReminderMessage({
-        number: doc.number,
+        number,
         customerName: customer.name,
         contact: customer.contact,
         businessName: business.name,
@@ -89,51 +130,65 @@ export function RemindersPanel({ doc }: { doc: BusinessDocument }) {
     });
   }
 
-  async function schedule() {
+  function openEdit(r: Reminder) {
+    setErrors([]);
+    setForm({
+      id: r.id,
+      startDate: r.sendOn,
+      repeat: repeatValue(r.repeatKind, r.repeatEvery),
+      to: r.recipients.join(", "),
+      cc: { chips: r.cc, draft: "" },
+      subject: r.subject,
+      message: r.message,
+    });
+  }
+
+  async function save() {
     if (!form) return;
-    const input = {
-      id: crypto.randomUUID(),
-      documentId: doc.id,
-      sendOn: form.sendOn,
+    const repeat = parseRepeat(form.repeat);
+    // Editing without moving the date keeps the time it was due.
+    const unchanged =
+      active &&
+      form.id === active.id &&
+      form.startDate === active.sendOn &&
+      repeat.repeatKind === active.repeatKind;
+    const changes: ReminderChanges = {
+      ...repeat,
+      sendAt: unchanged
+        ? active.sendAt
+        : firstSendAt(form.startDate, repeat.repeatKind),
       recipients: parseRecipients(form.to),
-      cc: parseRecipients(form.cc),
+      cc: ccAddresses(form.cc),
       subject: form.subject,
       message: form.message,
-      repeatKind: form.repeat,
-      repeatEvery: form.repeat === "none" ? undefined : Number(form.every),
-      repeatUntil: form.repeat === "none" ? undefined : form.until || undefined,
     };
     const problems = validateSendRequest({
       documentId: doc.id,
-      to: input.recipients,
-      cc: input.cc,
-      subject: input.subject,
-      message: input.message,
+      to: changes.recipients,
+      cc: changes.cc,
+      subject: changes.subject,
+      message: changes.message,
     });
-    if (!form.sendOn || form.sendOn < today)
+    if (!form.startDate || form.startDate < today)
       problems.push("Choose today or a later date.");
-    if (form.repeat !== "none") {
-      const every = Number(form.every);
-      if (!Number.isInteger(every) || every < 1 || every > MAX_REPEAT_EVERY)
-        problems.push(`Repeat every 1 to ${MAX_REPEAT_EVERY} days.`);
-      if (form.until && form.until < form.sendOn)
-        problems.push("The repeat can’t end before the first reminder.");
-    }
     setErrors(problems);
     if (problems.length) return;
-    setBusy("schedule");
-    const saved = await scheduleReminder(
-      input,
-      `Reminder scheduled for ${dateLabel(input.sendOn)} at 12:00${input.repeatKind === "none" ? "" : `, ${describeRepeat(input.repeatKind, input.repeatEvery, input.repeatUntil).toLowerCase()}`}.`,
-    );
+    setBusy("save");
+    const when = whenLabel(changes.sendAt);
+    const saved = form.id
+      ? await updateReminder(form.id, changes, `Reminder updated: ${when}.`)
+      : await scheduleReminder(
+          { ...changes, id: crypto.randomUUID(), documentId: doc.id },
+          `Reminder set for ${when}.`,
+        );
     setBusy("");
     if (saved) setForm(null);
   }
 
-  async function sendNow(id: string) {
-    if (!confirm("Send this reminder now instead of on its date?")) return;
-    setBusy(id);
-    const result = await sendReminderNow(id, "");
+  async function sendNow(r: Reminder) {
+    if (!confirm("Send this reminder now instead of at its time?")) return;
+    setBusy(r.id);
+    const result = await sendReminderNow(r.id, "");
     setBusy("");
     if (!result) return;
     const { reminder, log } = result;
@@ -146,149 +201,147 @@ export function RemindersPanel({ doc }: { doc: BusinessDocument }) {
     else notify(reminder.error || "The reminder was not sent.", true);
   }
 
+  async function togglePause(r: Reminder) {
+    setBusy(r.id);
+    const paused = r.status === "scheduled";
+    const saved = await setReminderPaused(
+      r.id,
+      paused,
+      paused ? "Reminder paused." : "",
+    );
+    setBusy("");
+    if (saved && !paused)
+      notify(`Reminder resumed: next on ${whenLabel(saved.sendAt)}.`);
+  }
+
+  const choices = [...REPEAT_CHOICES];
+  // An older reminder may use a repeat no longer offered: keep it selectable.
+  if (form && !choices.some((c) => c.value === form.repeat)) {
+    const { repeatKind, repeatEvery } = parseRepeat(form.repeat);
+    choices.push({
+      value: form.repeat,
+      label: describeRepeat(repeatKind, repeatEvery),
+      kind: repeatKind,
+      every: repeatEvery,
+    });
+  }
+
   return (
     <section className="card email-card" aria-label="Reminders">
       <div className="payments-head">
         <h2>Reminders</h2>
-        {admin && owing && (
+        {admin && owing && !active && (
           <Button
             variant="secondary"
             disabled={!business.emailFrom || !!busy}
-            onClick={open}
+            onClick={openNew}
           >
             <BellRing size={16} />
-            Schedule reminder
+            Set reminder
           </Button>
         )}
       </div>
       <p className="email-note">
-        Reminders go out at 12:00 (South African time) on their date, from{" "}
-        {business.emailFrom || "the business’s mailbox"}, with the invoice
-        attached and the balance as it is that day. They’re cancelled
-        automatically if the invoice is paid or cancelled first.
+        Reminders go out at {SEND_TIME} (South African time) from{" "}
+        {business.emailFrom || "the business’s mailbox"}, with the invoice as it
+        is then: any payments recorded are listed, with the balance due. They
+        stop by themselves once the invoice is paid or cancelled.
       </p>
-      {plan && (
-        <div className="auto-plan">
-          <div className="auto-plan-head">
+      {active ? (
+        <div className="reminder-active" aria-label="Current reminder">
+          <div className="reminder-active-head">
             <strong>
-              Automatic
-              {plan.paused && " · paused for this invoice"}
+              {active.status === "paused" ? "Paused · was due " : "Next: "}
+              {whenLabel(active.sendAt)}
             </strong>
-            {admin && plan.open && (
+            <Badge
+              status={`reminder-${active.status}`}
+              label={REMINDER_LABELS[active.status]}
+            />
+          </div>
+          <small>{repeatLabel(active)}</small>
+          <small>
+            to {active.recipients.join(", ")}
+            {active.cc.length > 0 && ` · cc ${active.cc.join(", ")}`}
+          </small>
+          <small>{active.subject}</small>
+          {active.error && (
+            <small className="email-error">{active.error}</small>
+          )}
+          {admin && active.status !== "sending" && (
+            <div className="reminder-buttons">
               <Button
                 variant="secondary"
                 disabled={!!busy}
-                onClick={async () => {
-                  setBusy("pause");
-                  await setAutoRemindersPaused(
-                    doc.id,
-                    !plan.paused,
-                    plan.paused
-                      ? "Automatic reminders resumed for this invoice."
-                      : "Automatic reminders paused for this invoice.",
-                  );
-                  setBusy("");
+                onClick={() => openEdit(active)}
+              >
+                <Pencil size={15} />
+                Edit
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={!!busy}
+                onClick={() => void togglePause(active)}
+              >
+                {active.status === "paused" ? (
+                  <Play size={15} />
+                ) : (
+                  <Pause size={15} />
+                )}
+                {active.status === "paused" ? "Resume" : "Pause"}
+              </Button>
+              {active.status === "scheduled" && (
+                <Button
+                  variant="secondary"
+                  disabled={!!busy}
+                  onClick={() => void sendNow(active)}
+                >
+                  <Send size={15} />
+                  Send now
+                </Button>
+              )}
+              <Button
+                variant="secondary"
+                disabled={!!busy}
+                onClick={() => {
+                  if (
+                    confirm(
+                      active.repeatKind === "none"
+                        ? "Cancel this reminder?"
+                        : "Cancel this reminder? This also stops the repeat.",
+                    )
+                  )
+                    void cancelReminder(active.id, "Reminder cancelled.");
                 }}
               >
-                {plan.paused ? <Play size={15} /> : <Pause size={15} />}
-                {plan.paused ? "Resume" : "Pause"}
+                <X size={15} />
+                Cancel reminder
               </Button>
-            )}
-          </div>
-          {plan.blocker && <p className="email-error">{plan.blocker}</p>}
-          <ul className="auto-steps">
-            {plan.steps.map((step) => (
-              <li key={step.offset}>
-                <span>
-                  {dateLabel(step.date)} · {offsetLabel(step.offset)}
-                  {step.reminder?.error && (
-                    <small
-                      className={
-                        step.state === "failed" ? "email-error" : "muted"
-                      }
-                    >
-                      {step.reminder.error}
-                    </small>
-                  )}
-                </span>
-                <Badge
-                  status={`reminder-${step.state === "upcoming" ? (plan.paused || !plan.open ? "cancelled" : "scheduled") : step.state === "missed" ? "cancelled" : step.state}`}
-                  label={
-                    step.state === "upcoming"
-                      ? !plan.open
-                        ? "Not needed"
-                        : plan.paused
-                          ? "Paused"
-                          : "Upcoming"
-                      : step.state === "missed"
-                        ? "Missed"
-                        : REMINDER_LABELS[step.state]
-                  }
-                />
-              </li>
-            ))}
-          </ul>
+            </div>
+          )}
         </div>
+      ) : (
+        <p className="muted email-note">No reminder set.</p>
       )}
-      {manual.length ? (
-        <ul className="email-history">
-          {manual.map((r) => (
+      {history.length > 0 && (
+        <ul className="email-history" aria-label="Earlier reminders">
+          {history.map((r) => (
             <li key={r.id}>
               <BellRing size={16} />
               <span>
                 <strong>
-                  {dateLabel(r.sendOn)} · {r.subject}
+                  {whenLabel(r.sentAt ?? r.sendAt)} · {r.subject}
                 </strong>
                 <small>
                   to {r.recipients.join(", ")}
                   {r.cc.length > 0 && ` · cc ${r.cc.join(", ")}`}
                 </small>
-                {r.repeatKind !== "none" && r.status === "scheduled" && (
-                  <small className="reminder-repeat">
-                    {describeRepeat(
-                      r.repeatKind,
-                      r.repeatEvery,
-                      r.repeatUntil ? dateLabel(r.repeatUntil) : undefined,
-                    )}
-                  </small>
-                )}
                 {r.error && (
                   <small className={r.status === "failed" ? "email-error" : ""}>
                     {r.error}
                   </small>
                 )}
               </span>
-              {admin && r.status === "scheduled" && (
-                <span className="reminder-actions">
-                  <button
-                    className="icon-btn"
-                    disabled={!!busy}
-                    aria-label={`Send reminder of ${dateLabel(r.sendOn)} now`}
-                    title="Send now"
-                    onClick={() => void sendNow(r.id)}
-                  >
-                    <Send size={16} />
-                  </button>
-                  <button
-                    className="icon-btn"
-                    disabled={!!busy}
-                    aria-label={`Cancel reminder of ${dateLabel(r.sendOn)}`}
-                    title="Cancel"
-                    onClick={() => {
-                      if (
-                        confirm(
-                          r.repeatKind === "none"
-                            ? "Cancel this reminder?"
-                            : "Cancel this reminder? This also stops the repeat.",
-                        )
-                      )
-                        void cancelReminder(r.id, "Reminder cancelled.");
-                    }}
-                  >
-                    <X size={16} />
-                  </button>
-                </span>
-              )}
               <Badge
                 status={`reminder-${r.status}`}
                 label={REMINDER_LABELS[r.status]}
@@ -296,32 +349,37 @@ export function RemindersPanel({ doc }: { doc: BusinessDocument }) {
             </li>
           ))}
         </ul>
-      ) : (
-        <p className="muted email-note">
-          {plan ? "No other reminders scheduled." : "No reminders scheduled."}
-        </p>
       )}
       <Modal
         open={!!form}
         onOpenChange={(v) => !v && setForm(null)}
-        title={`Schedule a reminder for ${doc.number}`}
-        description={`Sent at 12:00 on the chosen date from ${business.name} <${business.emailFrom}>, with the invoice attached and that day’s balance.`}
+        title={
+          form?.id
+            ? `Edit the reminder for ${doc.number}`
+            : `Set a reminder for ${doc.number}`
+        }
+        description={`Sent at ${SEND_TIME} on the start date from ${business.name} <${business.emailFrom}>, with the invoice as it is then (payments and balance due).`}
         wide
       >
         {form && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void schedule();
+              void save();
             }}
           >
             <div className="form-grid">
-              <Field label="Send on">
+              <Field
+                label={form.id ? "Next reminder on" : "Start date"}
+                hint={`Sent at ${SEND_TIME}. New reminders start ${DEFAULT_START_DAYS} days from today; change it if you like. If ${SEND_TIME} has passed today, it goes within 5 minutes.`}
+              >
                 <input
                   type="date"
                   min={today}
-                  value={form.sendOn}
-                  onChange={(e) => setForm({ ...form, sendOn: e.target.value })}
+                  value={form.startDate}
+                  onChange={(e) =>
+                    setForm({ ...form, startDate: e.target.value })
+                  }
                 />
               </Field>
               <Field
@@ -330,72 +388,25 @@ export function RemindersPanel({ doc }: { doc: BusinessDocument }) {
               >
                 <select
                   value={form.repeat}
-                  onChange={(e) => {
-                    const repeat = e.target.value as RepeatKind;
-                    setForm({
-                      ...form,
-                      repeat,
-                      every:
-                        repeat === "working_days"
-                          ? "3"
-                          : repeat === "days"
-                            ? "7"
-                            : form.every,
-                    });
-                  }}
+                  onChange={(e) => setForm({ ...form, repeat: e.target.value })}
                 >
-                  <option value="none">Don’t repeat</option>
-                  <option value="days">Every few days</option>
-                  <option value="working_days">Every few working days</option>
+                  {choices.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
                 </select>
               </Field>
-              {form.repeat !== "none" && (
-                <>
-                  <Field
-                    label={
-                      form.repeat === "days"
-                        ? "Every (days)"
-                        : "Every (working days)"
-                    }
-                  >
-                    <input
-                      type="number"
-                      min="1"
-                      max={MAX_REPEAT_EVERY}
-                      step="1"
-                      value={form.every}
-                      onChange={(e) =>
-                        setForm({ ...form, every: e.target.value })
-                      }
-                    />
-                  </Field>
-                  <Field
-                    label="Until (optional)"
-                    hint="Otherwise it repeats until the invoice is paid or cancelled."
-                  >
-                    <input
-                      type="date"
-                      min={form.sendOn || today}
-                      value={form.until}
-                      onChange={(e) =>
-                        setForm({ ...form, until: e.target.value })
-                      }
-                    />
-                  </Field>
-                </>
-              )}
               <Field label="To" hint="Separate several addresses with commas.">
                 <input
                   value={form.to}
                   onChange={(e) => setForm({ ...form, to: e.target.value })}
                 />
               </Field>
-              <Field label="CC (optional)">
-                <input
-                  value={form.cc}
-                  onChange={(e) => setForm({ ...form, cc: e.target.value })}
-                />
-              </Field>
+              <CcField
+                value={form.cc}
+                onChange={(cc) => setForm({ ...form, cc })}
+              />
             </div>
             <Field label="Subject">
               <input
@@ -406,7 +417,7 @@ export function RemindersPanel({ doc }: { doc: BusinessDocument }) {
             </Field>
             <Field
               label="Message"
-              hint="The balance due and due date on the sending day are added below your message."
+              hint="The balance due and due date on the sending day are added below your message. If payments were recorded, the updated invoice number replaces the original."
             >
               <textarea
                 rows={8}
@@ -435,11 +446,15 @@ export function RemindersPanel({ doc }: { doc: BusinessDocument }) {
                 variant="secondary"
                 onClick={() => setForm(null)}
               >
-                Cancel
+                Close
               </Button>
               <Button type="submit" disabled={!!busy}>
                 <BellRing size={16} />
-                {busy === "schedule" ? "Scheduling…" : "Schedule reminder"}
+                {busy === "save"
+                  ? "Saving…"
+                  : form.id
+                    ? "Save changes"
+                    : "Set reminder"}
               </Button>
             </div>
           </form>

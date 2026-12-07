@@ -4,8 +4,15 @@
  * emailing an issued invoice (PDF attached) with a log entry.
  */
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { emailBody, pdfName } from "../invoice-email.ts";
+import {
+  emailBody,
+  paymentsKey,
+  type DocumentKind,
+  pdfName,
+  withNumber,
+} from "../invoice-email.ts";
 import { sendMail, type SmtpSettings, type Transport } from "../smtp.ts";
+import { IMAP_PORT, saveToSent } from "../imap.ts";
 
 export const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -57,12 +64,12 @@ export const saToday = () =>
     new Date(),
   );
 
-/** A TCP/TLS connection to the mailbox's server (port 465: TLS from the start). */
+/** A TCP/TLS connection to the mailbox's server (465 and 993: TLS from the start). */
 export async function openTransport(
   settings: SmtpSettings,
 ): Promise<Transport> {
   let conn: Deno.Conn =
-    settings.port === 465
+    settings.port === 465 || settings.port === IMAP_PORT
       ? await Deno.connectTls({ hostname: settings.host, port: settings.port })
       : await Deno.connect({ hostname: settings.host, port: settings.port });
   const buffer = new Uint8Array(16 * 1024);
@@ -88,6 +95,24 @@ export async function openTransport(
       }
     },
   };
+}
+
+/**
+ * Saves a copy of a sent email in the mailbox's Sent folder (IMAP, port 993),
+ * so it shows there like any email sent from the mailbox. A failure never
+ * undoes the send: it's returned for the log.
+ */
+export async function copyToSent(settings: SmtpSettings, message: string) {
+  try {
+    const { folder } = await saveToSent(openTransport, settings, message);
+    return { status: "saved" as const, error: "", folder };
+  } catch (e) {
+    return {
+      status: "failed" as const,
+      error: e instanceof Error ? e.message : "The copy couldn’t be saved.",
+      folder: "",
+    };
+  }
 }
 
 /** The mailbox saved for a business, with its password (service role only). */
@@ -124,9 +149,59 @@ export async function balanceOf(admin: SupabaseClient, doc: Row) {
 }
 
 /**
- * Emails an issued invoice through its business's mailbox with the saved PDF
- * attached and the current balance in the text, and logs the attempt.
- * Returns `log: null` (and why) when it couldn't even try.
+ * The invoice as it goes out now: the issued PDF and number, or — once it
+ * was edited or payments are recorded — the latest version (LCI-0006-1…),
+ * which must show exactly its edits and the payments recorded now. The app
+ * saves that version after every edit and payment change.
+ */
+export async function invoiceToSend(admin: SupabaseClient, doc: Row) {
+  const { data: payments } = await admin
+    .from("payments")
+    .select("id, paid_on, amount")
+    .eq("document_id", doc.id);
+  const edits = Number(doc.edits ?? 0);
+  // Never edited and no payments: the issued PDF itself.
+  if (!payments?.length && !edits)
+    return {
+      number: doc.number as string,
+      path: `${doc.business_id}/${doc.id}.pdf`,
+      version: null,
+    };
+  const key = paymentsKey(
+    (payments ?? []).map((p: Row) => ({
+      id: p.id,
+      paidOn: p.paid_on,
+      amount: p.amount,
+    })),
+  );
+  const { data: version } = await admin
+    .from("invoice_versions")
+    .select("*")
+    .eq("document_id", doc.id)
+    .order("version", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  // The latest version must show this exact state (edits and payments).
+  if (
+    !version ||
+    version.payments_key !== key ||
+    Number(version.edits ?? 0) !== edits
+  )
+    return null;
+  return {
+    number: version.number as string,
+    path: version.pdf_path as string,
+    version: version as Row,
+  };
+}
+
+/**
+ * Emails an issued invoice or quotation through its business's mailbox with
+ * its current PDF attached (see invoiceToSend) and, for an invoice, the
+ * current balance in the text (a quotation's total), and
+ * logs the attempt. The subject and message get the number being sent. A
+ * pending updated version is marked sent. Returns `log: null` (and why) when
+ * it couldn't even try.
  */
 export async function deliverInvoiceEmail(
   admin: SupabaseClient,
@@ -147,49 +222,62 @@ export async function deliverInvoiceEmail(
       log: null,
       error: `${d.business.name}’s email sending isn’t set up yet. Ask an admin to add the mailbox under Business settings → Email sending.`,
     };
-  const pdf = await admin.storage
-    .from("invoice-pdfs")
-    .download(`${d.doc.business_id}/${d.doc.id}.pdf`);
+  const kind: DocumentKind =
+    d.doc.kind === "quotation" ? "quotation" : "invoice";
+  const current = await invoiceToSend(admin, d.doc);
+  if (!current)
+    return {
+      log: null,
+      error: `The updated ${kind} (with its latest edits and payments) hasn’t been saved yet. Open the ${kind} in the app, then try again.`,
+    };
+  const pdf = await admin.storage.from("invoice-pdfs").download(current.path);
   if (pdf.error || !pdf.data)
     return {
       log: null,
-      error:
-        "The invoice PDF hasn’t been saved yet. Open the invoice in the app and try again.",
+      error: `The ${kind} PDF hasn’t been saved yet. Open the ${kind} in the app and try again.`,
     };
   const { balance, dueDate } = await balanceOf(admin, d.doc);
+  const number = current.number;
+  const subject = withNumber(d.subject.trim(), d.doc.number, number);
   const { html, text } = emailBody({
-    message: d.message,
-    number: d.doc.number,
+    message: withNumber(d.message, d.doc.number, number),
+    number,
     businessName: d.business.name,
     balance,
     dueDate,
+    kind,
+    total: Number(d.doc.total),
   });
 
   let response: string | null = null;
+  let message = "";
   let error = "";
   try {
-    response = (
-      await sendMail(openTransport, mailbox, {
-        from: { name: d.business.name, address: d.business.email_from },
-        to: d.to,
-        cc: d.cc,
-        replyTo: d.business.email || undefined,
-        subject: d.subject.trim(),
-        html,
-        text,
-        attachments: [
-          {
-            filename: pdfName(d.doc.number),
-            contentType: "application/pdf",
-            content: new Uint8Array(await pdf.data.arrayBuffer()),
-          },
-        ],
-      })
-    ).response;
+    const sent = await sendMail(openTransport, mailbox, {
+      from: { name: d.business.name, address: d.business.email_from },
+      to: d.to,
+      cc: d.cc,
+      replyTo: d.business.email || undefined,
+      subject,
+      html,
+      text,
+      attachments: [
+        {
+          filename: pdfName(number, kind),
+          contentType: "application/pdf",
+          content: new Uint8Array(await pdf.data.arrayBuffer()),
+        },
+      ],
+    });
+    response = sent.response;
+    message = sent.message;
   } catch (e) {
     error =
       e instanceof Error ? e.message : "The mail server refused the email.";
   }
+
+  // Sent: keep a copy in the mailbox's Sent folder too.
+  const copy = error ? null : await copyToSent(mailbox, message);
 
   const { data: log, error: logError } = await admin
     .from("email_log")
@@ -199,7 +287,10 @@ export async function deliverInvoiceEmail(
       kind: d.kind,
       recipients: d.to,
       cc: d.cc,
-      subject: d.subject.trim(),
+      subject,
+      invoice_number: number,
+      sent_copy: copy?.status ?? "",
+      sent_copy_error: copy?.error ?? "",
       status: error ? "failed" : "sent",
       // The mail server's acceptance, e.g. "250 OK id=1abc…".
       provider_id: response,
@@ -209,5 +300,12 @@ export async function deliverInvoiceEmail(
     .select()
     .single();
   if (logError) console.error("email_log insert failed", logError);
+  // The customer now has this version: later payments start the next one.
+  if (!error && current.version && !current.version.sent_at)
+    await admin
+      .from("invoice_versions")
+      .update({ sent_at: new Date().toISOString() })
+      .eq("id", current.version.id)
+      .is("sent_at", null);
   return { log: log ?? null, error };
 }

@@ -1,8 +1,8 @@
 /**
- * Supabase Edge Function: emails an issued invoice of a super business, with
- * its saved PDF attached, through the business's own mailbox (e.g. Afrihost
- * cPanel, mail settings saved in the app), and records the attempt in
- * public.email_log. No third-party email service.
+ * Supabase Edge Function: emails an issued invoice or quotation of a super
+ * business, with its saved PDF attached, through the business's own mailbox
+ * (e.g. Afrihost cPanel, mail settings saved in the app), and records the
+ * attempt in public.email_log. No third-party email service.
  *
  * `{ action: "test", businessId, to }` (Admins): sends a test email through
  * the mailbox, to prove it works.
@@ -22,6 +22,7 @@ import { sendMail } from "../_shared/smtp.ts";
 import {
   callerOf,
   clients,
+  copyToSent,
   cors,
   deliverInvoiceEmail,
   json,
@@ -78,13 +79,15 @@ Deno.serve(async (req) => {
         400,
       );
     try {
-      await sendMail(openTransport, settings, {
+      const { message } = await sendMail(openTransport, settings, {
         from: { name: business.name, address: business.email_from },
         to: [to],
         subject: `Test email from ${business.name}`,
         text: `This test email was sent from Africonnect Invoicing through ${settings.host}:${settings.port}, logged in as ${settings.username}.\n\nIf you can read it, invoice emails from ${business.name} can be sent from this mailbox.`,
       });
-      return json({ ok: true, to });
+      // Also proves a copy can be kept in the mailbox's Sent folder.
+      const copy = await copyToSent(settings, message);
+      return json({ ok: true, to, sentCopy: copy });
     } catch (e) {
       return json(
         { error: e instanceof Error ? e.message : "The test email failed." },
@@ -103,7 +106,8 @@ Deno.serve(async (req) => {
     .select("*")
     .eq("id", request.documentId)
     .maybeSingle();
-  if (!doc) return json({ error: "This invoice isn’t available to you." }, 404);
+  if (!doc)
+    return json({ error: "This document isn’t available to you." }, 404);
   const { data: business } = await asCaller
     .from("businesses")
     .select("*")
@@ -111,14 +115,14 @@ Deno.serve(async (req) => {
     .single();
   if (
     !business ||
-    doc.kind !== "invoice" ||
+    !["invoice", "quotation"].includes(doc.kind) ||
     doc.status !== "issued" ||
     !business.is_super
   )
     return json(
       {
         error:
-          "Only issued invoices of super businesses can be sent from the app.",
+          "Only issued invoices and quotations of super businesses can be sent from the app.",
       },
       400,
     );
@@ -142,7 +146,7 @@ Deno.serve(async (req) => {
       .maybeSingle(),
   ]);
   if (revisions?.length)
-    return json({ error: "This invoice was replaced by a revision." }, 400);
+    return json({ error: `This ${doc.kind} was replaced by a revision.` }, 400);
   if (tracking?.cancelled_at)
     return json({ error: "This invoice is cancelled." }, 400);
 

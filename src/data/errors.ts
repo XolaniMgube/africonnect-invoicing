@@ -38,7 +38,27 @@ export function databaseMessage(error: Failure): string {
     return "Document revisions are not enabled in the database yet. Ask an administrator to apply the document-revisions update. Nothing was saved.";
   if (
     (error.code === "PGRST204" || error.code === "42703") &&
-    /template|secondary_accent|signatory_|closing_message|website/.test(
+    /repeat_kind|repeat_every|repeat_until|series_id/.test(error.message ?? "")
+  )
+    return "Repeating reminders aren’t enabled in the database yet. Ask an administrator to apply 20261120120000_recurring_reminders.sql, then try again. Nothing was saved.";
+  if (
+    (error.code === "PGRST204" || error.code === "42703") &&
+    /default_cc/.test(error.message ?? "")
+  )
+    return "Default CC addresses aren’t enabled in the database yet. Ask an administrator to apply 20261204120000_default_cc.sql, then save again. Nothing was saved.";
+  if (
+    (error.code === "PGRST204" || error.code === "42703") &&
+    /website/.test(error.message ?? "")
+  )
+    return "The Modern template update isn’t applied to the database yet. Ask an administrator to apply 20261202130000_modern_template.sql, then save again. Nothing was saved.";
+  if (
+    (error.code === "PGRST204" || error.code === "42703") &&
+    /requested_number/.test(error.message ?? "")
+  )
+    return "Choosing document numbers isn’t enabled in the database yet. Ask an administrator to apply 20261202120000_requested_numbers.sql, then save again. Nothing was saved.";
+  if (
+    (error.code === "PGRST204" || error.code === "42703") &&
+    /template|secondary_accent|signatory_|closing_message/.test(
       error.message ?? "",
     )
   )

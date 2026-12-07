@@ -1806,7 +1806,7 @@ tbody tr:last-child td {
   margin: 27px 0;
 }
 .paper-parties small,
-.paper-notes > small {
+.paper-notes small {
   display: block;
   font-size: 10px;
   letter-spacing: 1px;
@@ -1901,10 +1901,24 @@ tbody tr:last-child td {
   text-align: right;
   margin-top: 6px;
 }
+/* Updated invoice: payments received and the balance due. */
+.paper-totals.paper-payments {
+  margin-top: -10px;
+}
+.paper-totals.paper-payments > small {
+  text-align: left;
+  margin: 0 8px 2px;
+  letter-spacing: 1px;
+}
 .paper-notes {
   border-top: 1px solid #e4e8dd;
   padding-top: 15px;
   margin-top: 15px;
+}
+.paper-notes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 24px;
 }
 .paper-notes p {
   font-size: 12px;
@@ -3459,6 +3473,9 @@ th {
 .exec-totals > .exec-total strong {
   font-weight: 600;
 }
+.exec-totals > .exec-payments-head {
+  margin-top: 10px;
+}
 .exec-payment {
   width: 50%;
   padding: 26px 28px;
@@ -3477,12 +3494,27 @@ th {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+.exec-closing {
+  display: flex;
+  gap: 26px;
+  align-items: flex-start;
+}
 .exec-notes {
+  flex: 1;
   margin-top: 18px;
   font-size: 12px;
   color: #5f6878;
   display: grid;
-  gap: 6px;
+  gap: 12px;
+}
+.exec-payment + .exec-notes {
+  margin-top: 0;
+}
+.exec-notes strong {
+  display: block;
+  color: #1f2a3c;
+  font-weight: 600;
+  margin-bottom: 2px;
 }
 .exec-footer {
   display: flex;
@@ -3570,6 +3602,9 @@ th {
   .exec-table th:first-child,
   .exec-table td:first-child {
     padding-left: 14px;
+  }
+  .exec-closing {
+    flex-direction: column;
   }
   .exec-payment {
     width: 100%;
@@ -3668,6 +3703,9 @@ th {
   color: var(--mod-text);
   font-size: 13px;
 }
+.mod-to .mod-ref + .mod-ref {
+  margin-top: 0;
+}
 .mod-table {
   width: 100%;
   border-collapse: separate;
@@ -3761,6 +3799,11 @@ th {
 .mod-grand strong {
   font-weight: 600;
 }
+.mod-summary > .mod-payments-gap {
+  display: block;
+  height: 10px;
+  padding: 0;
+}
 /* Prices hidden: no Price column, so labels end beside the total. */
 .no-prices .mod-summary > div {
   grid-template-columns: 1fr 34% 19%;
@@ -3792,8 +3835,19 @@ th {
   font-weight: 700;
   overflow-wrap: anywhere;
 }
+.mod-closing {
+  display: flex;
+  gap: 30px;
+  align-items: flex-start;
+}
 .mod-notes {
+  flex: 1;
   margin-top: 40px;
+  display: grid;
+  gap: 14px;
+}
+.mod-bank + .mod-notes {
+  margin-top: 36px;
 }
 .mod-notes strong {
   display: block;
@@ -3885,6 +3939,9 @@ th {
     gap: 12px;
     padding-inline: 10px;
     font-size: 12px;
+  }
+  .mod-closing {
+    flex-direction: column;
   }
   .mod-bank {
     width: 100%;
@@ -4074,6 +4131,11 @@ th {
   color: #a06a12;
   border: 1px solid #f3e2bf;
 }
+.badge.emailed {
+  background: #e8f3f8;
+  color: #1f6383;
+  border: 1px solid #cfe6f0;
+}
 .badge.unpaid {
   background: #eef2f7;
   color: #3f5672;
@@ -4214,6 +4276,12 @@ th {
   flex: 1;
   min-width: 0;
 }
+.email-history .email-copy {
+  color: #227046;
+}
+.email-history .email-copy-failed {
+  color: #8a5a12;
+}
 .email-history strong {
   font-size: 13px;
   overflow-wrap: anywhere;
@@ -4268,10 +4336,6 @@ th {
 }
 
 /* Reminders */
-.reminder-actions {
-  display: flex;
-  gap: 4px;
-}
 .badge.reminder-scheduled,
 .badge.reminder-sending {
   background: #eef2f7;
@@ -4294,76 +4358,100 @@ th {
   border: 1px solid #e2e4e0;
 }
 
-/* Automatic reminders */
-.auto-toggle {
-  font-size: 13px;
-  margin-bottom: 12px;
-}
-.auto-days {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  border: 1px solid #edf0e8;
-  border-radius: 8px;
-  padding: 12px 14px;
-  margin: 0 0 14px;
-}
-.auto-days legend {
-  font-size: 11px;
-  font-weight: 600;
-  color: #45524a;
-  padding: 0 4px;
-}
-.auto-days:disabled {
-  opacity: 0.55;
-}
-.auto-days .checkbox-label {
-  font-size: 12px;
-  white-space: normal;
-}
-.auto-plan {
+/* The invoice's one reminder: when, repeat, recipients and its actions. */
+.reminder-active {
+  display: grid;
+  gap: 3px;
   margin: 4px 0 14px;
-  padding: 12px;
+  padding: 12px 14px;
   border-radius: 8px;
   background: #f7f9f4;
-}
-.auto-plan-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
   font-size: 13px;
 }
-.auto-plan-head .btn {
-  padding: 6px 10px;
-  font-size: 12px;
-}
-.auto-plan .email-error {
-  font-size: 12px;
-  margin-top: 6px;
-}
-.auto-steps {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
-}
-.auto-steps li {
+.reminder-active-head {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  padding: 6px 0;
-  border-top: 1px solid #e7ebe3;
-  font-size: 12px;
 }
-.auto-steps li > span {
-  display: grid;
+.reminder-active small {
+  color: #5d6b5f;
+  overflow-wrap: anywhere;
+}
+.reminder-active small.email-error {
+  color: inherit;
+}
+.reminder-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.reminder-buttons .btn {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+.badge.reminder-paused {
+  background: #fff7e8;
+  color: #8a5a12;
+  border: 1px solid #f1dfbd;
+}
+
+/* CC addresses: removable chips plus a box for more, styled as one input. */
+.cc-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 43px;
+  padding: 5px 8px;
+  border: 1px solid #dce3d8;
+  border-radius: 8px;
+  background: #fff;
+}
+.cc-field:hover {
+  border-color: #b8c6b1;
+}
+.cc-field:has(input:focus-visible) {
+  outline: 3px solid #8abd42;
+  outline-offset: 3px;
+}
+.cc-field input {
+  flex: 1 1 140px;
   min-width: 0;
+  min-height: 31px;
+  padding: 4px;
+  border: 0;
 }
-.auto-steps small {
-  font-size: 11px;
+.cc-field input:focus-visible {
+  outline: 0;
 }
-.email-history .reminder-repeat {
-  color: #3f5672;
-  font-weight: 600;
+.cc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 4px 3px 10px;
+  border-radius: 999px;
+  background: #eef3ea;
+  color: var(--ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.cc-chip button {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #5d6b5f;
+  cursor: pointer;
+}
+.cc-chip button:hover,
+.cc-chip button:focus-visible {
+  background: #dce6d5;
+  color: var(--ink);
 }

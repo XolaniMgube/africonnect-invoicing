@@ -15,11 +15,16 @@ import {
 } from "./repository";
 import { convertQuotation, saveDocument } from "../domain/documents";
 import {
+  applyVersion,
+  currentInvoice,
+  latestVersion,
+  markVersionSent,
   nextInSeries,
-  setReminderRules,
-  setAutoRemindersPaused,
+  planVersion,
   cancelReminder,
   scheduleReminder,
+  setReminderPaused,
+  updateReminder,
   checkMailSettings,
   checkSend,
   cancelInvoice,
@@ -29,6 +34,40 @@ import {
   setDueDate,
 } from "../domain/receivables";
 import { getSession, login, logout } from "./session";
+import type { BusinessDocument, Database, EmailLog } from "../domain/types";
+import { withNumber } from "../../supabase/functions/_shared/invoice-email";
+
+/**
+ * The demo's "send": records the email as "demo" (nothing is delivered),
+ * with the invoice as it goes out now (updated number once payments exist),
+ * and marks that version sent, as the Edge Functions do.
+ */
+function demoSend(
+  db: Database,
+  doc: BusinessDocument,
+  email: Pick<EmailLog, "kind" | "recipients" | "cc" | "subject">,
+) {
+  const synced = applyVersion(db, doc, planVersion(db, doc));
+  const number = currentInvoice(synced, doc).number;
+  const log: EmailLog = {
+    ...email,
+    id: crypto.randomUUID(),
+    documentId: doc.id,
+    businessId: doc.businessId,
+    subject: withNumber(email.subject.trim(), doc.number, number),
+    status: "demo",
+    error: "",
+    invoiceNumber: number,
+    // The demo sends nothing, so there's no copy in a Sent folder.
+    sentCopy: "",
+    sentCopyError: "",
+    createdAt: new Date().toISOString(),
+  };
+  return {
+    log,
+    db: markVersionSent({ ...synced, emails: [...synced.emails, log] }, doc),
+  };
+}
 
 const found = <T extends { id: string }>(records: T[], id: string) => {
   const record = records.find((r) => r.id === id);
@@ -104,34 +143,54 @@ export function createLocalStore(): Store {
       // The browser-only demo has no email service: it records the attempt
       // as "demo" and delivers nothing.
       const doc = checkSend(db, request);
-      const log = {
-        id: crypto.randomUUID(),
-        documentId: doc.id,
-        businessId: doc.businessId,
-        kind: "invoice" as const,
+      const sent = demoSend(db, doc, {
+        kind: "invoice",
         recipients: request.to,
         cc: request.cc,
-        subject: request.subject.trim(),
-        status: "demo" as const,
-        error: "",
-        createdAt: new Date().toISOString(),
+        subject: request.subject,
+      });
+      persistDatabase(localStorage, sent.db);
+      return sent.log;
+    },
+    async updateReminder(db, id, changes) {
+      const next = persistDatabase(
+        localStorage,
+        updateReminder(db, id, changes),
+      );
+      return found(next.reminders, id);
+    },
+    async setReminderPaused(db, id, paused) {
+      const next = persistDatabase(
+        localStorage,
+        setReminderPaused(db, id, paused),
+      );
+      return found(next.reminders, id);
+    },
+    async syncInvoiceVersion(db, documentId) {
+      const doc = found(db.documents, documentId);
+      const plan = planVersion(db, doc);
+      if (plan.action === "none") return {};
+      const next = persistDatabase(localStorage, applyVersion(db, doc, plan));
+      if (plan.action === "remove") return { removed: plan.id };
+      return {
+        saved: next.versions.find(
+          (v) => v.documentId === doc.id && v.version === plan.version,
+        )!,
       };
-      persistDatabase(localStorage, { ...db, emails: [...db.emails, log] });
-      return log;
     },
-    async saveReminderRules(db, businessId, enabled, offsets) {
+    async markDownloaded(db, documentId) {
+      const doc = found(db.documents, documentId);
       const next = persistDatabase(
         localStorage,
-        setReminderRules(db, businessId, enabled, offsets),
+        markVersionSent(applyVersion(db, doc, planVersion(db, doc)), doc),
       );
-      return found(next.businesses, businessId);
+      const latest = latestVersion(next, doc);
+      return latest?.sentAt ? latest : null;
     },
-    async setAutoRemindersPaused(db, documentId, paused) {
-      const next = persistDatabase(
-        localStorage,
-        setAutoRemindersPaused(db, documentId, paused),
+    async versionsFor(_db, documentId) {
+      return loadDatabase(localStorage).versions.filter(
+        (v) => v.documentId === documentId,
       );
-      return next.tracking.find((t) => t.documentId === documentId)!;
     },
     async scheduleReminder(db, input) {
       const next = persistDatabase(localStorage, scheduleReminder(db, input));
@@ -147,30 +206,24 @@ export function createLocalStore(): Store {
       const reminder = found(db.reminders, id);
       if (reminder.status !== "scheduled")
         throw new Error("This reminder is no longer scheduled.");
-      const log = {
-        id: crypto.randomUUID(),
-        documentId: reminder.documentId,
-        businessId: reminder.businessId,
-        kind: "reminder" as const,
+      const result = demoSend(db, found(db.documents, reminder.documentId), {
+        kind: "reminder",
         recipients: reminder.recipients,
         cc: reminder.cc,
         subject: reminder.subject,
-        status: "demo" as const,
-        error: "",
-        createdAt: new Date().toISOString(),
-      };
+      });
+      const { log } = result;
       const sent = {
         ...reminder,
         status: "sent" as const,
         sentAt: log.createdAt,
       };
-      // A repeating reminder schedules its next one (as the daily run does).
+      // A repeating reminder schedules its next one (as the send function does).
       const next = nextInSeries(sent);
       persistDatabase(localStorage, {
-        ...db,
-        emails: [...db.emails, log],
+        ...result.db,
         reminders: [
-          ...db.reminders.map((r) => (r.id === id ? sent : r)),
+          ...result.db.reminders.map((r) => (r.id === id ? sent : r)),
           ...(next ? [next] : []),
         ],
       });

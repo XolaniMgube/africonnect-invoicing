@@ -2,7 +2,7 @@ import type { BusinessDocument } from "@/domain/types";
 import { calculate, dateLabel, money } from "@/domain/documents";
 import Image from "next/image";
 import { BusinessMark } from "@/components/ui";
-import { templateOf } from "@/domain/templates";
+import { closingSections, templateOf } from "@/domain/templates";
 import { ExecutivePreview } from "./preview-executive";
 import { ModernPreview } from "./preview-modern";
 
@@ -23,6 +23,7 @@ function ClassicPreview({ doc }: { doc: BusinessDocument }) {
   const prices = doc.showItemPrices !== false;
   const totals = calculate(doc.lines, doc.taxRate, doc.discountAmount);
   const invoice = doc.kind === "invoice";
+  const { statement } = doc;
   const draft = doc.status === "draft";
   const hasBank =
     invoice && [issuer.bank, issuer.accountNumber].some((v) => v.trim());
@@ -90,6 +91,12 @@ function ClassicPreview({ doc }: { doc: BusinessDocument }) {
           <dl className="paper-details">
             <dt>{invoice ? "Invoice date" : "Quotation date"}</dt>
             <dd>{dateLabel(doc.date)}</dd>
+            {invoice && (
+              <>
+                <dt>Due date</dt>
+                <dd>{dateLabel(doc.endDate)}</dd>
+              </>
+            )}
             {doc.sourceQuotationNumber && (
               <>
                 <dt>Quotation ref.</dt>
@@ -97,7 +104,6 @@ function ClassicPreview({ doc }: { doc: BusinessDocument }) {
               </>
             )}
           </dl>
-          {doc.terms && <p>{doc.terms}</p>}
         </div>
       </div>
       <div className="paper-table-wrap">
@@ -160,11 +166,39 @@ function ClassicPreview({ doc }: { doc: BusinessDocument }) {
           </div>
         )}
         <div className="grand">
-          <span>{invoice ? "Total due" : "Quoted total"}</span>
+          <span>
+            {statement
+              ? "Invoice total"
+              : invoice
+                ? "Total due"
+                : "Quoted total"}
+          </span>
           <strong>{money(totals.total)}</strong>
         </div>
         {!(doc.taxRate > 0) && <small>No VAT charged.</small>}
       </div>
+      {statement && (
+        <div
+          className="paper-totals paper-payments"
+          aria-label="Payments received"
+        >
+          <small>PAYMENTS RECEIVED</small>
+          {statement.payments.map((p, i) => (
+            <div key={i}>
+              <span>Paid {dateLabel(p.paidOn)}</span>
+              <strong>−{money(p.amount)}</strong>
+            </div>
+          ))}
+          <div>
+            <span>Amount paid</span>
+            <strong>{money(statement.paid)}</strong>
+          </div>
+          <div className="grand">
+            <span>Balance due</span>
+            <strong>{money(statement.balance)}</strong>
+          </div>
+        </div>
+      )}
       {hasBank && (
         <div className="paper-notes">
           <small>PAYMENT DETAILS</small>
@@ -193,14 +227,18 @@ function ClassicPreview({ doc }: { doc: BusinessDocument }) {
                 <br />
               </>
             )}
-            Payment reference: {doc.number || "Draft"}
+            Payment reference: {doc.originalNumber ?? (doc.number || "Draft")}
           </p>
         </div>
       )}
-      {doc.notes && (
+      {closingSections(doc).length > 0 && (
         <div className="paper-notes">
-          <small>{invoice ? "NOTES & INSTRUCTIONS" : "TERMS & NOTES"}</small>
-          <p className="preserve-lines">{doc.notes}</p>
+          {closingSections(doc).map((section) => (
+            <div key={section.id}>
+              <small>{section.title.toUpperCase()}</small>
+              <p className="preserve-lines">{section.text}</p>
+            </div>
+          ))}
         </div>
       )}
       <div className="paper-bottom">

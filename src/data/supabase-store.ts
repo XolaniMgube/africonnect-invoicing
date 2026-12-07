@@ -13,8 +13,11 @@ import type {
 import type { BusinessDocument, Database } from "../domain/types";
 import { convertQuotation, saveDocument } from "../domain/documents";
 import {
-  setReminderRules,
-  setAutoRemindersPaused,
+  checkReminderPause,
+  checkReminderUpdate,
+  currentInvoice,
+  latestVersion,
+  planVersion,
   cancelReminder,
   checkReminder,
   checkMailSettings,
@@ -26,7 +29,7 @@ import {
   restoreInvoice,
   setDueDate,
 } from "../domain/receivables";
-import type { InvoiceTracking } from "../domain/types";
+import type { InvoiceTracking, InvoiceVersion } from "../domain/types";
 import {
   customerInUse,
   parseDatabase,
@@ -51,6 +54,9 @@ import {
   rowToEmail,
   rowToMailSettings,
   rowToReminder,
+  reminderToRow,
+  rowToVersion,
+  type VersionRow,
   type ReminderRow,
   type EmailRow,
   type MailSettingsRow,
@@ -228,8 +234,9 @@ async function callSendFunction<T>(
 }
 
 /**
- * Saves an issued invoice's PDF once (later emails and reminders attach this
- * exact file). An existing file is kept: issued invoices never change.
+ * Saves an issued document's PDF once, as issued (emails and reminders of an
+ * unchanged invoice attach this exact file; an edited document keeps it as
+ * the original). An existing file is kept.
  */
 async function saveInvoicePdf(doc: BusinessDocument) {
   const path = `${doc.businessId}/${doc.id}.pdf`;
@@ -244,9 +251,82 @@ async function saveInvoicePdf(doc: BusinessDocument) {
     upsert: false,
   });
   if (error && !/exists|duplicate/i.test(error.message))
-    throw new Error(
-      `The invoice PDF could not be saved for emailing. ${error.message}`,
+    throw new Error(`The ${doc.kind} PDF could not be saved. ${error.message}`);
+}
+
+/**
+ * Brings the document's version (edits, payments and balance, e.g.
+ * LCI-0006-1) in line with the document: renders and stores the PDF, then
+ * adds or updates the version row, or removes the pending one. The send
+ * functions attach this PDF, so emails carry every edit and payment.
+ */
+async function syncVersion(
+  db: Database,
+  doc: BusinessDocument,
+): Promise<{ saved?: InvoiceVersion; removed?: string }> {
+  const plan = planVersion(db, doc);
+  if (plan.action === "none") return {};
+  if (plan.action === "remove") {
+    await maybe(
+      supabase()
+        .from("invoice_versions")
+        .delete()
+        .eq("id", plan.id)
+        .is("sent_at", null),
     );
+    return { removed: plan.id };
+  }
+  // A new file for every render: a pending version's PDF changes with it.
+  const path = `${doc.businessId}/${doc.id}/v${plan.version}-${crypto.randomUUID().slice(0, 8)}.pdf`;
+  const { renderPDF } = await import("../pdf/document-pdf");
+  const { error } = await supabase()
+    .storage.from("invoice-pdfs")
+    .upload(path, await renderPDF(currentInvoice(db, doc)), {
+      contentType: "application/pdf",
+      upsert: false,
+    });
+  if (error && !/exists|duplicate/i.test(error.message))
+    throw new Error(
+      `The updated ${doc.kind} PDF could not be saved. ${error.message}`,
+    );
+  const fields = {
+    payments_key: plan.paymentsKey,
+    paid: plan.paid,
+    balance: plan.balance,
+    pdf_path: path,
+  };
+  const row: VersionRow =
+    plan.action === "update"
+      ? await must<VersionRow>(
+          supabase()
+            .from("invoice_versions")
+            .update(fields)
+            .eq("id", plan.id!)
+            .select()
+            .single(),
+        )
+      : await must<VersionRow>(
+          supabase()
+            .from("invoice_versions")
+            // The database numbers it (version and suffix).
+            .insert({
+              ...fields,
+              document_id: doc.id,
+              business_id: doc.businessId,
+              version: plan.version,
+              number: plan.number,
+            })
+            .select()
+            .single(),
+        );
+  return { saved: rowToVersion(row) };
+}
+
+/** What every email needs first: the issued PDF and the current version. */
+async function prepareToSend(db: Database, doc: BusinessDocument) {
+  // An edited invoice's original PDF was saved before its first edit.
+  if (!doc.edits) await saveInvoicePdf(doc);
+  await syncVersion(db, doc);
 }
 
 const found = <T extends { id: string }>(records: T[], id: string) => {
@@ -371,6 +451,7 @@ export function createSupabaseStore(): Store {
         emails,
         reminders,
         mailSettings,
+        versions,
       ] = await Promise.all([
         optionalRows<EmployeeRow>(
           supabase().from("employees").select("*").order("full_name"),
@@ -395,7 +476,7 @@ export function createSupabaseStore(): Store {
           supabase()
             .from("reminders")
             .select("*")
-            .order("send_on", { ascending: false })
+            .order("send_at", { ascending: false })
             .limit(2000),
         ),
         // Admins only (row-level security); Staff get none.
@@ -403,6 +484,9 @@ export function createSupabaseStore(): Store {
           supabase()
             .from("mail_settings")
             .select("business_id, host, port, username, updated_at"),
+        ),
+        optionalRows<VersionRow>(
+          supabase().from("invoice_versions").select("*").order("version"),
         ),
       ]);
       const db = rowsToDatabase({
@@ -417,6 +501,7 @@ export function createSupabaseStore(): Store {
         emails,
         mailSettings,
         reminders,
+        versions,
       });
       try {
         return parseDatabase(JSON.stringify(db));
@@ -437,9 +522,7 @@ export function createSupabaseStore(): Store {
           await must(
             supabase()
               .from("businesses")
-              .insert(
-                omit(row, "is_super", "auto_reminders", "reminder_offsets"),
-              )
+              .insert(omit(row, "is_super"))
               .select()
               .single(),
           ),
@@ -450,17 +533,7 @@ export function createSupabaseStore(): Store {
         await must(
           supabase()
             .from("businesses")
-            // Automatic reminders are changed by Admins on their own card.
-            .update(
-              omit(
-                row,
-                "id",
-                "archived",
-                "is_super",
-                "auto_reminders",
-                "reminder_offsets",
-              ),
-            )
+            .update(omit(row, "id", "archived", "is_super"))
             .eq("id", row.id)
             .select()
             .single(),
@@ -563,7 +636,7 @@ export function createSupabaseStore(): Store {
 
     async sendInvoice(db, request) {
       const doc = checkSend(db, request);
-      await saveInvoicePdf(doc);
+      await prepareToSend(db, doc);
       const { data, failure } = await callSendFunction<{ log?: EmailRow }>(
         request,
       );
@@ -573,54 +646,55 @@ export function createSupabaseStore(): Store {
       throw new Error(failure?.error || "The invoice could not be sent.");
     },
 
-    async saveReminderRules(db, businessId, enabled, offsets) {
-      const next = setReminderRules(db, businessId, enabled, offsets);
-      const business = found(next.businesses, businessId);
-      return rowToBusiness(
+    async scheduleReminder(db, input) {
+      const doc = checkReminder(db, input);
+      // The send function attaches the saved PDFs, so make sure they exist.
+      await prepareToSend(db, doc);
+      return rowToReminder(
         await must(
           supabase()
-            .from("businesses")
-            .update({
-              auto_reminders: business.autoReminders,
-              reminder_offsets: business.reminderOffsets,
-            })
-            .eq("id", businessId)
+            .from("reminders")
+            .insert(
+              reminderToRow({
+                ...input,
+                businessId: doc.businessId,
+                sendOn: "",
+                status: "scheduled",
+                error: "",
+                createdAt: "",
+              }),
+            )
             .select()
             .single(),
         ),
       );
     },
 
-    async setAutoRemindersPaused(db, documentId, paused) {
-      return saveTracking(
-        setAutoRemindersPaused(db, documentId, paused),
-        documentId,
-      );
-    },
-
-    async scheduleReminder(db, input) {
-      const doc = checkReminder(db, input);
-      // The daily run attaches the saved PDF, so make sure it exists now.
-      await saveInvoicePdf(doc);
+    async updateReminder(db, id, changes) {
+      const next = checkReminderUpdate(db, id, changes);
+      const row = reminderToRow(next);
       return rowToReminder(
         await must(
           supabase()
             .from("reminders")
-            .insert({
-              id: input.id,
-              document_id: doc.id,
-              business_id: doc.businessId,
-              send_on: input.sendOn,
-              recipients: input.recipients,
-              cc: input.cc,
-              subject: input.subject.trim(),
-              message: input.message,
-              repeat_kind: input.repeatKind,
-              repeat_every:
-                input.repeatKind === "none" ? null : input.repeatEvery,
-              repeat_until:
-                input.repeatKind === "none" ? null : input.repeatUntil || null,
-            })
+            .update(omit(row, "id", "document_id", "business_id", "status"))
+            .eq("id", id)
+            .in("status", ["scheduled", "paused"])
+            .select()
+            .single(),
+        ),
+      );
+    },
+
+    async setReminderPaused(db, id, paused) {
+      const next = checkReminderPause(db, id, paused);
+      return rowToReminder(
+        await must(
+          supabase()
+            .from("reminders")
+            .update({ status: next.status, send_at: next.sendAt })
+            .eq("id", id)
+            .eq("status", paused ? "scheduled" : "paused")
             .select()
             .single(),
         ),
@@ -635,18 +709,51 @@ export function createSupabaseStore(): Store {
             .from("reminders")
             .update({ status: "cancelled" })
             .eq("id", id)
-            .eq("status", "scheduled")
+            .in("status", ["scheduled", "paused"])
             .select()
             .single(),
         ),
       );
     },
 
+    async syncInvoiceVersion(db, documentId) {
+      return syncVersion(db, found(db.documents, documentId));
+    },
+
+    async markDownloaded(db, documentId) {
+      const doc = found(db.documents, documentId);
+      const { saved } = await syncVersion(db, doc);
+      const latest = saved ?? latestVersion(db, doc);
+      if (!latest || latest.sentAt) return null;
+      const row = await maybe<VersionRow>(
+        supabase()
+          .from("invoice_versions")
+          // The database records the time.
+          .update({ sent_at: new Date().toISOString() })
+          .eq("id", latest.id)
+          .is("sent_at", null)
+          .select()
+          .maybeSingle(),
+      );
+      return row ? rowToVersion(row) : null;
+    },
+
+    async versionsFor(_db, documentId) {
+      const rows = await maybe<VersionRow[]>(
+        supabase()
+          .from("invoice_versions")
+          .select("*")
+          .eq("document_id", documentId)
+          .order("version"),
+      );
+      return (rows ?? []).map(rowToVersion);
+    },
+
     async sendReminderNow(db, id) {
       const reminder = found(db.reminders, id);
       if (reminder.status !== "scheduled")
         throw new Error("This reminder is no longer scheduled.");
-      await saveInvoicePdf(found(db.documents, reminder.documentId));
+      await prepareToSend(db, found(db.documents, reminder.documentId));
       const { data, failure } = await callSendFunction<{
         reminder?: ReminderRow;
         log?: EmailRow | null;
@@ -686,12 +793,15 @@ export function createSupabaseStore(): Store {
     async sendTestEmail(db, businessId, to) {
       if (!db.mailSettings.some((m) => m.businessId === businessId))
         throw new Error("Save the mail settings first.");
-      const { data, failure } = await callSendFunction<{ to?: string }>({
+      const { data, failure } = await callSendFunction<{
+        to?: string;
+        sentCopy?: { status: string; error: string };
+      }>({
         action: "test",
         businessId,
         to,
       });
-      if (data?.to) return { to: data.to };
+      if (data?.to) return { to: data.to, sentCopy: data.sentCopy };
       throw new Error(failure?.error || "The test email failed.");
     },
 
@@ -770,6 +880,9 @@ export function createSupabaseStore(): Store {
             ),
           ),
         );
+      // Before the first edit, keep the issued original's PDF.
+      if (existing.status === "issued" && !existing.edits)
+        await saveInvoicePdf(existing);
       // Only update the version this employee opened (not a newer one that
       // arrived in the background), in the status they opened it in.
       const row = await maybe<DocumentRow>(

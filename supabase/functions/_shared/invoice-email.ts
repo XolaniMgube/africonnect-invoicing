@@ -1,5 +1,6 @@
 /**
- * Invoice emails: recipient checks, default wording and the email body.
+ * Invoice and quotation emails: recipient checks, default wording and the
+ * email body.
  * Plain TypeScript with no imports, shared by the app (default wording,
  * validation before sending), the tests and the `send-invoice` Edge Function.
  */
@@ -53,8 +54,18 @@ export const rand = (value: number) =>
     value,
   );
 
-export function defaultSubject(number: string, businessName: string) {
-  return `Invoice ${number} from ${businessName}`;
+export type DocumentKind = "invoice" | "quotation";
+const KIND_WORD: Record<DocumentKind, string> = {
+  invoice: "Invoice",
+  quotation: "Quotation",
+};
+
+export function defaultSubject(
+  number: string,
+  businessName: string,
+  kind: DocumentKind = "invoice",
+) {
+  return `${KIND_WORD[kind]} ${number} from ${businessName}`;
 }
 
 export function defaultMessage(details: {
@@ -64,7 +75,15 @@ export function defaultMessage(details: {
   businessName: string;
   total: number;
   balance: number;
+  kind?: DocumentKind;
 }) {
+  if (details.kind === "quotation")
+    return `Good day ${details.contact || details.customerName},
+
+Please find attached quotation ${details.number} for ${rand(details.total)}.
+
+Kind regards,
+${details.businessName}`;
   const owing =
     details.balance < details.total
       ? `${rand(details.total)}, of which ${rand(details.balance)} is still due`
@@ -106,15 +125,24 @@ const escapeHtml = (text: string) =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 
-/** HTML and plain-text bodies: the message, then a short invoice summary. */
+/**
+ * HTML and plain-text bodies: the message, then a short summary (an
+ * invoice's balance and due date, a quotation's total).
+ */
 export function emailBody(details: {
   message: string;
   number: string;
   businessName: string;
   balance: number;
   dueDate: string;
+  kind?: DocumentKind;
+  total?: number;
 }) {
-  const summary = `Invoice ${details.number} · Balance due ${rand(details.balance)} · Due ${details.dueDate}`;
+  const quote = details.kind === "quotation";
+  const word = quote ? "quotation" : "invoice";
+  const summary = quote
+    ? `Quotation ${details.number} · Total ${rand(details.total ?? 0)}`
+    : `Invoice ${details.number} · Balance due ${rand(details.balance)} · Due ${details.dueDate}`;
   const paragraphs = details.message
     .trim()
     .split(/\n{2,}/)
@@ -123,12 +151,43 @@ export function emailBody(details: {
   const html = `<!doctype html>
 <html><body style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1f2a3c">
 ${paragraphs}
-<p style="margin-top:24px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:12px;color:#5f6878">${escapeHtml(summary)}<br>The invoice is attached as a PDF.</p>
+<p style="margin-top:24px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:12px;color:#5f6878">${escapeHtml(summary)}<br>The ${word} is attached as a PDF.</p>
 </body></html>`;
-  const text = `${details.message.trim()}\n\n—\n${summary}\nThe invoice is attached as a PDF.`;
+  const text = `${details.message.trim()}\n\n—\n${summary}\nThe ${word} is attached as a PDF.`;
   return { html, text };
 }
 
-/** Attachment name, e.g. "Invoice-INV-0001.pdf". */
-export const pdfName = (number: string) =>
-  `Invoice-${number.replace(/[^\w.-]+/g, "-")}.pdf`;
+/** Attachment name, e.g. "Invoice-INV-0001.pdf" or "Quotation-QUO-0001.pdf". */
+export const pdfName = (number: string, kind: DocumentKind = "invoice") =>
+  `${KIND_WORD[kind]}-${number.replace(/[^\w.-]+/g, "-")}.pdf`;
+
+/**
+ * A short fingerprint of an invoice's payments (id, date, amount): the app
+ * saves it with each updated invoice, and the send functions check that the
+ * updated invoice they attach shows the payments recorded now.
+ */
+export function paymentsKey(
+  payments: { id: string; paidOn: string; amount: number | string }[],
+) {
+  const text = payments
+    .map((p) => `${p.id}:${p.paidOn}:${Math.round(Number(p.amount) * 100)}`)
+    .sort()
+    .join("|");
+  let hash = 0x811c9dc5; // FNV-1a, 32-bit
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+/**
+ * Puts the number being sent into a subject or message written with the
+ * invoice's original (or an earlier) number: LCI-0006 or LCI-0006-1 becomes
+ * LCI-0006-2.
+ */
+export function withNumber(text: string, original: string, current: string) {
+  if (!original || original === current) return text;
+  const escaped = original.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`${escaped}(?:-\\d+)?(?!\\d)`, "g"), current);
+}

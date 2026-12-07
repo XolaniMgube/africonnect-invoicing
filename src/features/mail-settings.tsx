@@ -60,9 +60,18 @@ export function MailSettingsCard({ business }: { business: Business }) {
     setBusy("test");
     const result = await sendTestEmail(business.id, testTo.trim(), "");
     setBusy("");
-    if (result)
+    if (!result) return;
+    const sent = `Test email sent to ${result.to}. Check that inbox (and its spam folder).`;
+    if (result.sentCopy?.status === "failed")
       notify(
-        `Test email sent to ${result.to}. Check that inbox (and its spam folder).`,
+        `${sent} But a copy couldn’t be saved in the mailbox’s Sent folder: ${result.sentCopy.error}`,
+        true,
+      );
+    else
+      notify(
+        result.sentCopy?.status === "saved"
+          ? `${sent} A copy was saved in the mailbox’s Sent folder.`
+          : sent,
       );
   }
 

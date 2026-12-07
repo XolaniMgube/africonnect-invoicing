@@ -138,35 +138,28 @@ test("shared records: logo upload, numbering by the database, issue, editing an 
     .getByRole("button", { name: "Issue invoice", exact: true })
     .click();
   await page.getByRole("button", { name: "Confirm & issue" }).click();
-  await expect(
-    page.getByText("Issued and preserved", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("Issued invoice", { exact: true })).toBeVisible();
 
   // Another employee, in another browser, sees the same issued invoice.
   const other = await secondEmployee(browser);
   await other.goto(url);
   await expect(
-    other.getByText("Issued and preserved", { exact: true }),
+    other.getByText("Issued invoice", { exact: true }),
   ).toBeVisible();
   await expect(other.locator(".document-paper:visible")).toContainText(name);
 
-  // Editing creates a new draft; the original remains visible to the other session.
+  // Editing keeps the same document; the edit is numbered INV-0001-1 (the
+  // database counts the edit; the app stores that version and its PDF).
   await page.getByRole("button", { name: "Edit invoice" }).click();
-  await expect(page).not.toHaveURL(url);
+  await expect(page).toHaveURL(url);
   await page.getByLabel("Quantity", { exact: true }).fill("3");
-  await page
-    .getByRole("button", { name: "Issue invoice", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Confirm & issue" }).click();
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "INV-0002", exact: true }),
+    page.getByRole("heading", { name: "INV-0001-1", exact: true }),
   ).toBeVisible();
   await other.reload();
   await expect(
-    other.getByRole("heading", { name: "INV-0001", exact: true }),
-  ).toBeVisible();
-  await expect(
-    other.getByRole("link", { name: "INV-0002", exact: true }),
+    other.getByRole("heading", { name: "INV-0001-1", exact: true }),
   ).toBeVisible();
 
   const event = page.waitForEvent("download");
@@ -182,11 +175,11 @@ test("shared records: logo upload, numbering by the database, issue, editing an 
     page.getByRole("heading", { name: "Draft invoice", exact: true }),
   ).toBeVisible();
   await expect(page.getByLabel("Invoice number", { exact: true })).toHaveValue(
-    "INV-0003",
+    "INV-0002",
   );
   await draft(page, businessId, "invoice");
   await expect(page.getByLabel("Invoice number", { exact: true })).toHaveValue(
-    "INV-0003",
+    "INV-0002",
   );
 });
 
@@ -202,7 +195,7 @@ test("a quotation converts once, even when two employees convert it together", a
     .click();
   await page.getByRole("button", { name: "Confirm & issue" }).click();
   await expect(
-    page.getByText("Issued and preserved", { exact: true }),
+    page.getByText("Issued quotation", { exact: true }),
   ).toBeVisible();
 
   const other = await secondEmployee(browser);

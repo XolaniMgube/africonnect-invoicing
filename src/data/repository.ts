@@ -8,6 +8,7 @@ import type {
 } from "../domain/types";
 import { createFixtures, demoEmployees } from "./fixtures";
 import { validateBusiness } from "../domain/businesses";
+import { sendTimeOn } from "../../supabase/functions/_shared/working-days";
 import { DESIGN_DEFAULTS } from "../domain/templates";
 const str = z.string();
 const num = z.number().finite();
@@ -27,8 +28,7 @@ const businessSchema = z.object({
   archived: z.boolean(),
   isSuper: z.boolean().default(false),
   emailFrom: str.default(""),
-  autoReminders: z.boolean().default(false),
-  reminderOffsets: z.array(num.int()).default([0, 7, 14]),
+  defaultCc: z.array(str).default([]),
   logo: str,
   accent: str.regex(/^#[a-f\d]{6}$/i),
   // Design fields arrived later: older saved records get the defaults.
@@ -48,6 +48,8 @@ const businessSchema = z.object({
   quotationPrefix: str,
   paymentDays: num.int().min(0).max(365),
   validityDays: num.int().min(0).max(365),
+  paymentTerms: str.default(""),
+  quotationTerms: str.default(""),
   notes: str,
   taxRate: num.min(0).max(100),
 });
@@ -101,6 +103,8 @@ const schema = z.object({
       discountAmount: num.min(0).default(0),
       showItemPrices: z.boolean().default(true),
       requestedNumber: str.optional(),
+      edits: num.int().min(0).optional(),
+      emailedAt: str.optional(),
       lines: z.array(lineSchema),
       snapshot: z.object({ issuer: businessSchema, customer: customerSchema }),
       totals: z.object({ subtotal: num, tax: num, total: num }),
@@ -144,7 +148,6 @@ const schema = z.object({
         dueDate: str.optional(),
         cancelledAt: str.optional(),
         cancelReason: str,
-        autoRemindersPaused: z.boolean().optional(),
       }),
     )
     .default([]),
@@ -161,6 +164,9 @@ const schema = z.object({
         subject: str,
         status: z.enum(["sent", "failed", "demo"]),
         error: str,
+        invoiceNumber: str.default(""),
+        sentCopy: z.enum(["", "saved", "failed"]).default(""),
+        sentCopyError: str.default(""),
         createdAt: str,
       }),
     )
@@ -180,22 +186,53 @@ const schema = z.object({
   // Added with reminders.
   reminders: z
     .array(
+      z
+        .object({
+          id: str,
+          documentId: str,
+          businessId: str,
+          // Older records have only the date: the send time that day.
+          sendAt: str.optional(),
+          sendOn: str,
+          recipients: z.array(str),
+          cc: z.array(str),
+          subject: str,
+          message: str,
+          status: z.enum([
+            "scheduled",
+            "paused",
+            "sending",
+            "sent",
+            "failed",
+            "cancelled",
+          ]),
+          error: str,
+          repeatKind: z
+            .enum(["none", "minutes", "days", "working_days"])
+            .default("none"),
+          repeatEvery: num.int().optional(),
+          repeatUntil: str.optional(),
+          seriesId: str.optional(),
+          sentAt: str.optional(),
+          createdAt: str,
+        })
+        .transform((r) => ({ ...r, sendAt: r.sendAt ?? sendTimeOn(r.sendOn) })),
+    )
+    .default([]),
+  // Added with updated invoices.
+  versions: z
+    .array(
       z.object({
         id: str,
         documentId: str,
         businessId: str,
-        sendOn: str,
-        recipients: z.array(str),
-        cc: z.array(str),
-        subject: str,
-        message: str,
-        status: z.enum(["scheduled", "sending", "sent", "failed", "cancelled"]),
-        error: str,
-        ruleOffset: num.int().optional(),
-        repeatKind: z.enum(["none", "days", "working_days"]).default("none"),
-        repeatEvery: num.int().optional(),
-        repeatUntil: str.optional(),
-        seriesId: str.optional(),
+        version: num.int().min(1),
+        number: str,
+        paymentsKey: str,
+        paid: num,
+        balance: num,
+        edits: num.int().min(0).default(0),
+        pdfPath: str,
         sentAt: str.optional(),
         createdAt: str,
       }),
@@ -222,6 +259,7 @@ export function parseDatabase(raw: string): Database {
     ...data.tracking,
     ...data.emails,
     ...data.reminders,
+    ...data.versions,
   ])
     if (!documents.has(r.documentId))
       throw new Error("Invalid payment relationship.");

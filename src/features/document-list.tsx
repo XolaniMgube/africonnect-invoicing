@@ -18,7 +18,11 @@ import {
   Modal,
   SearchBox,
 } from "@/components/ui";
-import { invoiceStatus, type InvoiceStatus } from "@/domain/receivables";
+import {
+  invoiceStatus,
+  shownNumber,
+  type InvoiceStatus,
+} from "@/domain/receivables";
 import { StatusBadge } from "./payments";
 import { money, dateLabel } from "@/domain/documents";
 import type { BusinessDocument } from "@/domain/types";
@@ -118,12 +122,9 @@ export function CreateDocument({
     </>
   );
 }
-/** "Issued" covers every issued status except superseded and cancelled. */
+/** "Issued" means issued but not yet sent to the client. */
 function matchesStatus(actual: InvoiceStatus, wanted: string) {
-  if (!wanted) return true;
-  if (wanted === "issued")
-    return !["draft", "superseded", "cancelled"].includes(actual);
-  return actual === wanted;
+  return !wanted || actual === wanted;
 }
 export function DocumentList({ businessId }: { businessId?: string }) {
   const { db } = useData();
@@ -139,11 +140,17 @@ export function DocumentList({ businessId }: { businessId?: string }) {
         (!businessId || d.businessId === businessId) &&
         (!business || d.businessId === business) &&
         matchesStatus(invoiceStatus(db, d), status) &&
-        `${d.number} ${d.snapshot.issuer.name} ${d.snapshot.customer.name}`
+        `${d.number} ${shownNumber(db, d)} ${d.snapshot.issuer.name} ${d.snapshot.customer.name}`
           .toLowerCase()
           .includes(query.toLowerCase()),
     )
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    // Latest document date first; on the same date, the higher number.
+    .sort(
+      (a, b) =>
+        b.date.localeCompare(a.date) ||
+        b.number.localeCompare(a.number, "en", { numeric: true }) ||
+        b.updatedAt.localeCompare(a.updatedAt),
+    );
   const total = db.documents.filter(
     (d) => d.kind === kind && (!businessId || d.businessId === businessId),
   ).length;
@@ -227,7 +234,10 @@ export function DocumentList({ businessId }: { businessId?: string }) {
         >
           <option value="">All statuses</option>
           <option value="draft">Draft</option>
-          <option value="issued">Issued</option>
+          <option value="issued">Issued (not sent)</option>
+          {kind === "quotation" && db.businesses.some((b) => b.isSuper) && (
+            <option value="emailed">Emailed</option>
+          )}
           {kind === "invoice" && db.businesses.some((b) => b.isSuper) && (
             <>
               <option value="unpaid">Unpaid</option>
@@ -266,7 +276,7 @@ export function DocumentList({ businessId }: { businessId?: string }) {
                         <FileText size={17} />
                       </span>
                       <span>
-                        {doc.number || "Unnumbered draft"}
+                        {shownNumber(db, doc) || "Unnumbered draft"}
                         <small>
                           {doc.kind === "invoice" ? "Invoice" : "Quotation"}
                         </small>
@@ -305,7 +315,7 @@ export function DocumentList({ businessId }: { businessId?: string }) {
                     <Link
                       className="icon-btn"
                       href={`/documents/${doc.id}`}
-                      aria-label={`Open ${doc.number || "Unnumbered draft"}`}
+                      aria-label={`Open ${shownNumber(db, doc) || "Unnumbered draft"}`}
                     >
                       <ChevronRight size={18} />
                     </Link>

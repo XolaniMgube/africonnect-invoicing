@@ -3,6 +3,7 @@ import type {
   BusinessDocument,
   Customer,
   Database,
+  InvoiceVersion,
   LineItem,
   Totals,
 } from "./types";
@@ -51,10 +52,10 @@ export function addDays(date: string, days: number) {
   return d.toISOString().slice(0, 10);
 }
 /**
- * The due (invoice) or expiry (quotation) date stored with a document. It is
- * no longer edited or printed (the terms text says it instead), but the
- * database requires one on or after the document date, so it follows the
- * document date by the business's payment or validity period.
+ * The due (invoice) or expiry (quotation) date stored with a document: the
+ * document date plus the business's payment or validity period. An invoice's
+ * due date is printed and can be changed on the invoice; a quotation's isn't
+ * shown (the database requires one on or after the document date).
  */
 export function endDateFor(
   date: string,
@@ -87,10 +88,8 @@ export function blankDocument(
       today(),
       kind === "invoice" ? business.paymentDays : business.validityDays,
     ),
-    terms:
-      kind === "invoice"
-        ? `Payment within ${business.paymentDays} days.`
-        : `Quotation valid for ${business.validityDays} days.`,
+    // The business's defaults (empty: none); editable per document.
+    terms: kind === "invoice" ? business.paymentTerms : business.quotationTerms,
     notes: business.notes,
     taxRate: business.taxRate,
     discountAmount: 0,
@@ -148,16 +147,21 @@ export function nextNumber(
 export function numberTaken(
   documents: BusinessDocument[],
   doc: Pick<BusinessDocument, "id" | "businessId" | "kind" | "number">,
+  versions: Pick<InvoiceVersion, "documentId" | "number">[] = [],
 ) {
   const number = doc.number.trim();
-  const other = documents.find(
-    (d) =>
-      d.status === "issued" &&
-      d.id !== doc.id &&
-      d.businessId === doc.businessId &&
-      d.kind === doc.kind &&
-      d.number === number,
-  );
+  const sameKind = (d: BusinessDocument) =>
+    d.status === "issued" &&
+    d.id !== doc.id &&
+    d.businessId === doc.businessId &&
+    d.kind === doc.kind;
+  const other =
+    documents.some((d) => sameKind(d) && d.number === number) ||
+    versions.some(
+      (v) =>
+        v.number === number &&
+        documents.some((d) => d.id === v.documentId && sameKind(d)),
+    );
   return other
     ? `${doc.kind === "invoice" ? "Invoice" : "Quotation"} number ${number} is already used by another ${doc.kind} of this business. Choose a different number.`
     : "";
@@ -230,10 +234,7 @@ export function saveDocument(
 ): Database {
   const next = clone(db);
   const existing = next.documents.find((d) => d.id === input.id);
-  if (existing?.status === "issued")
-    throw new Error(
-      "Issued documents are preserved. Create a draft revision to make changes.",
-    );
+  if (existing?.status === "issued") return saveEdit(next, existing, input);
   const business = next.businesses.find((b) => b.id === input.businessId);
   const customer = next.customers.find(
     (c) => c.id === input.customerId && c.businessId === input.businessId,
@@ -293,7 +294,11 @@ export function saveDocument(
       `The ${doc.kind} number can have at most ${NUMBER_MAX} characters.`,
     );
   if (requested) {
-    const taken = numberTaken(next.documents, { ...doc, number: requested });
+    const taken = numberTaken(
+      next.documents,
+      { ...doc, number: requested },
+      next.versions ?? [],
+    );
     if (taken) throw new Error(taken);
   }
   doc.number = issue
@@ -309,22 +314,116 @@ export function saveDocument(
   else next.documents[index] = doc;
   return next;
 }
-/** Start a separate draft; the issued original is never changed. */
-export function reviseDocument(original: BusinessDocument): BusinessDocument {
-  if (original.status !== "issued")
-    throw new Error("Only issued documents can be revised.");
-  return {
-    ...clone(original),
-    id: crypto.randomUUID(),
-    number: "",
-    status: "draft",
-    revisionOfId: original.id,
+/** The parts of a document that an edit changes (not its bookkeeping). */
+export const EMAILED_LOCK =
+  "This invoice was already emailed to the client, so it can’t be edited. Cancel it and issue a new invoice instead.";
+
+/** Emailed to the client (Send invoice/quotation or a reminder). */
+export const wasEmailed = (db: Database, doc: BusinessDocument) =>
+  !!doc.emailedAt ||
+  (db.emails ?? []).some(
+    (e) => e.documentId === doc.id && e.status !== "failed",
+  );
+
+/** Super business invoices can't be edited once emailed to the client. */
+export function emailedLock(db: Database, doc: BusinessDocument) {
+  if (doc.kind !== "invoice" || doc.status !== "issued") return false;
+  if (!db.businesses.find((b) => b.id === doc.businessId)?.isSuper)
+    return false;
+  return wasEmailed(db, doc);
+}
+
+const content = (d: BusinessDocument) =>
+  JSON.stringify([
+    d.customerId,
+    d.date,
+    d.endDate,
+    d.terms,
+    d.notes,
+    d.taxRate,
+    d.discountAmount ?? 0,
+    d.showItemPrices !== false,
+    d.lines,
+    d.snapshot,
+    d.totals,
+  ]);
+
+/**
+ * Saves an edit of an issued document. It keeps its number; a change counts
+ * as one more edit, so it goes out as the next version (INV-0002-1, -2…).
+ * The business details stay as issued; the customer's are refreshed only if
+ * a different customer is chosen.
+ */
+function saveEdit(
+  next: Database,
+  existing: BusinessDocument,
+  input: BusinessDocument,
+): Database {
+  const business = next.businesses.find((b) => b.id === existing.businessId);
+  const customer = next.customers.find(
+    (c) => c.id === input.customerId && c.businessId === existing.businessId,
+  );
+  if (!business || business.archived)
+    throw new Error(
+      "Restore this business before creating or editing documents.",
+    );
+  if (!customer)
+    throw new Error("Choose a customer belonging to this business.");
+  if (input.businessId !== existing.businessId || input.kind !== existing.kind)
+    throw new Error("The document business and type cannot change.");
+  if (
+    (next.tracking ?? []).some(
+      (t) => t.documentId === existing.id && t.cancelledAt,
+    )
+  )
+    throw new Error("This invoice is cancelled. Restore it before editing it.");
+  if (
+    next.documents.some(
+      (d) => d.revisionOfId === existing.id && d.status === "issued",
+    )
+  )
+    throw new Error(
+      "This document was replaced by a revision. Edit the revision instead.",
+    );
+  const doc: BusinessDocument = {
+    ...clone(input),
+    number: existing.number,
+    status: "issued",
     requestedNumber: undefined,
-    sourceQuotationId: undefined,
-    sourceQuotationNumber: undefined,
-    linkedInvoiceId: undefined,
-    updatedAt: new Date().toISOString(),
+    emailedAt: existing.emailedAt,
+    revisionOfId: existing.revisionOfId,
+    sourceQuotationId: existing.sourceQuotationId,
+    sourceQuotationNumber: existing.sourceQuotationNumber,
+    linkedInvoiceId: existing.linkedInvoiceId,
+    snapshot: {
+      issuer: clone(existing.snapshot.issuer),
+      customer:
+        input.snapshot.customer.id === customer.id
+          ? clone(input.snapshot.customer)
+          : clone(customer),
+    },
   };
+  delete doc.statement;
+  delete doc.originalNumber;
+  const errors = validateDocument(doc);
+  if (errors.length) throw new Error(errors.join("\n"));
+  doc.discountAmount = cents(doc.discountAmount ?? 0) / 100;
+  doc.totals = calculate(doc.lines, doc.taxRate, doc.discountAmount);
+  const changed = content(doc) !== content(existing);
+  if (changed && emailedLock(next, existing)) throw new Error(EMAILED_LOCK);
+  if (changed) {
+    const paid = (next.payments ?? [])
+      .filter((p) => p.documentId === existing.id)
+      .reduce((sum, p) => sum + cents(p.amount), 0);
+    if (cents(doc.totals.total) < paid)
+      throw new Error(
+        `The new total is less than the ${money(paid / 100)} already paid. Delete payments first, or keep the total at least that much.`,
+      );
+  }
+  doc.edits = (existing.edits ?? 0) + (changed ? 1 : 0);
+  doc.updatedAt = new Date().toISOString();
+  next.documents = next.documents.map((d) => (d.id === doc.id ? doc : d));
+  return next;
 }
 export function convertQuotation(
   db: Database,
@@ -345,7 +444,7 @@ export function convertQuotation(
     status: "draft" as const,
     date: today(),
     endDate: addDays(today(), business.paymentDays),
-    terms: `Payment within ${business.paymentDays} days.`,
+    terms: business.paymentTerms,
     notes: business.notes,
     revisionOfId: undefined,
     requestedNumber: undefined,

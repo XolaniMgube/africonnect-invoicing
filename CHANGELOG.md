@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-12-08
+
+- **Editing issued invoices and quotations** (every business): **Edit invoice** / **Edit quotation** now edits the document in place instead of creating a separate draft revision. It stays one document; the edited version gets the original number with a suffix (`INV-0002-1`, `-2`…), sharing the counter with payment updates. Until that version is emailed or downloaded, further edits keep its number; after that the next edit gets the next one. Each version's PDF is kept, and the original's is stored before the first edit. A cancelled invoice can't be edited, and an edit can't bring the total below what was paid.
+- The **number field** of a new invoice or quotation shows the actual next number instead of a placeholder. It can still be changed; a number that's already used (by a document or a version) opens a dialog suggesting the next number and puts it back. Later documents continue from the highest number.
+- **Super business invoices can't be edited once emailed** (by Send invoice or a reminder): the client already has it, so **Edit invoice** is replaced by a note to cancel it and issue a new invoice. Payments can still be recorded. Quotations and invoices of other businesses stay editable; downloading doesn't lock.
+- **Email quotations** (super businesses): issued quotations have an **Email** section with **Send quotation**, using the same mailbox and the default CC (removable; more addresses can be added). The email attaches the quotation PDF and shows its total. No reminders or payments for quotations.
+- **Statuses show whether a document was sent**: **Issued** now means issued but not yet emailed. A super business's invoice becomes **Unpaid** (or **Overdue** after the due date) once emailed by Send invoice or a reminder; payments recorded before that still show **Partially paid** / **Paid**. Quotations go from **Issued** to **Emailed**. The status filter follows (Issued = not sent; quotations can filter by Emailed).
+- **Default payment terms, quotation terms and notes** per business (Add business and Business settings). New invoices and quotations start with them and they stay editable; an empty default leaves the field empty. Existing businesses got the text the app wrote automatically until now (“Payment within 30 days.” / “Quotation valid for 14 days.”). Apply `20261210120000_default_terms.sql`.
+- **Invoices print their due date again**, in every template (Classic and Executive with the invoice date, Modern under the customer). It's the invoice date plus the business's **Payment period**, now set for every business (not only super businesses) and changeable on each invoice. Changing the due date in an issued invoice's **Payments** section only affects Overdue and reminders; the invoice keeps the date it was issued with.
+- **Every template prints the terms and the notes** under their own headings (Classic side by side; Executive and Modern beside the payment card). Modern no longer labels the notes “Payment terms”; Classic's terms line moved down beside the notes. A test checks every template, including future ones.
+- The document list is sorted by **document date**, newest first (it was sorted by when each document was last saved, so an edit moved it to the top).
+- Apply `20261208120000_edit_issued_documents.sql`, then `20261209120000_lock_emailed_invoices.sql`; redeploy `send-invoice` and `send-reminders`.
+
+## 2026-12-07
+
+- Reminders go out at **08:00** (South African time) instead of 12:00; reminders already scheduled for 12:00 move to 08:00 on the same day. A new reminder's start date defaults to 7 days from today (still changeable).
+- Sent emails (invoices, reminders and the test email) are now **copied to the mailbox's Sent folder** over IMAP (port 993, same login), so they show in webmail and Outlook. A failed copy doesn't undo the send; the email history shows "Copy saved in Sent" or why it wasn't copied.
+- The demo invoices' due dates moved far ahead so they no longer turn overdue on their own.
+- Apply `20261207120000_morning_reminders_sent_copy.sql`, then redeploy `send-invoice` and `send-reminders`.
+
+## 2026-12-05
+
+- Reminders reworked: the **Reminders** section appears once an invoice has been emailed; an invoice has **one reminder at a time** with a start date and **Repeat** (no repeat, every 3/5/7 working days, or every 5 minutes for testing). The reminder can be edited, paused, resumed, sent now or cancelled. Reminders go out at 12:00; the Supabase job now runs every 5 minutes. The automatic reminder rules (days after the due date) were removed.
+- **Updated invoices**: with payments recorded, emails and reminders send the invoice with **Payments received**, **Amount paid** and **Balance due** printed (all three templates), numbered `LCI-0006-1`, `-2`… The number is given when it's first sent; it stays one document, and the list shows the latest number sent. A payment recorded after a reminder was set is still on the invoice it sends.
+- Apply `20261205120000_reminders_and_versions.sql`, then redeploy `send-reminders` and `send-invoice`.
+
+## 2026-12-04
+
+- Default CC addresses (super businesses): up to two in business settings (**Default CC 1/2**). They’re pre-filled as chips in **Send invoice** and **Schedule reminder**, where each can be removed for that email (more can be added), and automatic reminders include them. Apply `20261204120000_default_cc.sql` and redeploy `send-reminders`.
+
 ## 2026-12-02
 
 - Added the **Modern** document template (based on the Lumina Cube invoice): a colour ring behind the title with the business registration number, the document number and date (positioned as in the original design; a converted invoice’s quotation reference sits under the customer), a rounded table header, a tinted Grand Total bar and Banking Details card, Payment Terms (the notes), and a contact bar at the bottom of every page with the website, phone and email. Free lines (price 0) read “Included”. Uses the main colour and a contact bar colour. Businesses get an optional **Website** field. Apply `20261202130000_modern_template.sql`.

@@ -11,7 +11,8 @@ import {
   View,
 } from "@react-pdf/renderer";
 import type { BusinessDocument } from "@/domain/types";
-import { calculate, money } from "@/domain/documents";
+import { calculate, dateLabel, money } from "@/domain/documents";
+import { closingSections } from "@/domain/templates";
 import { registerFonts } from "./executive-pdf";
 import {
   MODERN_RING,
@@ -152,7 +153,7 @@ const s = StyleSheet.create({
     marginBottom: 8,
   },
   strong: { fontWeight: 700 },
-  notes: { marginTop: 28 },
+  closingRow: { flexDirection: "row", gap: 24, alignItems: "flex-start" },
   notesTitle: {
     fontSize: 9.5,
     fontWeight: 700,
@@ -238,6 +239,7 @@ export function ModernPage({ doc }: { doc: BusinessDocument }) {
     ] as const
   ).filter(([, text]) => text.trim());
   const labelStyle = prices ? s.sumLabel : s.sumLabelWide;
+  const { statement } = doc;
   const sumRow = (label: string, value: string) => (
     <View key={label} style={s.breakdown}>
       <View style={{ flexGrow: 1 }} />
@@ -334,8 +336,13 @@ export function ModernPage({ doc }: { doc: BusinessDocument }) {
         {customer.vat && (
           <Text style={s.muted}>Tax number: {customer.vat}</Text>
         )}
-        {doc.sourceQuotationNumber && (
+        {doc.kind === "invoice" && (
           <Text style={{ marginTop: 4 }}>
+            Due Date : {dateLabel(doc.endDate)}
+          </Text>
+        )}
+        {doc.sourceQuotationNumber && (
+          <Text style={{ marginTop: doc.kind === "invoice" ? 0 : 4 }}>
             Quotation Ref : {doc.sourceQuotationNumber}
           </Text>
         )}
@@ -392,38 +399,65 @@ export function ModernPage({ doc }: { doc: BusinessDocument }) {
           <Text style={{ ...labelStyle, letterSpacing: 0.6 }}>GRAND TOTAL</Text>
           <Text style={s.total}>{money(totals.total)}</Text>
         </View>
+        {statement && (
+          <>
+            <View style={{ marginTop: 10 }}>
+              {statement.payments.map((p, i) => (
+                <View key={i}>
+                  {sumRow(`Paid ${dateLabel(p.paidOn)}`, `-${money(p.amount)}`)}
+                </View>
+              ))}
+              {sumRow("Amount paid", money(statement.paid))}
+            </View>
+            <View style={{ ...s.grand, backgroundColor: light }}>
+              <View style={{ flexGrow: 1 }} />
+              <Text style={{ ...labelStyle, letterSpacing: 0.6 }}>
+                BALANCE DUE
+              </Text>
+              <Text style={s.total}>{money(statement.balance)}</Text>
+            </View>
+          </>
+        )}
       </View>
 
-      {hasBank && (
-        <View style={{ ...s.bank, backgroundColor: light }} wrap={false}>
-          <Text style={s.bankTitle}>BANKING DETAILS:</Text>
-          {(
-            [
-              ["Bank Name", issuer.bank],
-              ["Acc Holder", issuer.accountName],
-              ["Acc Number", issuer.accountNumber],
-              ["Branch Code", issuer.branch],
-              ["Reference", doc.number || "Draft"],
-            ] as const
-          )
-            .filter(([, value]) => value.trim())
-            .map(([label, value]) => (
-              <Text key={label}>
-                {label} : <Text style={s.strong}>{value}</Text>
-              </Text>
+      {/* Banking card, with the terms and notes beside it. */}
+      <View style={s.closingRow}>
+        {hasBank && (
+          <View style={{ ...s.bank, backgroundColor: light }} wrap={false}>
+            <Text style={s.bankTitle}>BANKING DETAILS:</Text>
+            {(
+              [
+                ["Bank Name", issuer.bank],
+                ["Acc Holder", issuer.accountName],
+                ["Acc Number", issuer.accountNumber],
+                ["Branch Code", issuer.branch],
+                ["Reference", doc.originalNumber ?? (doc.number || "Draft")],
+              ] as const
+            )
+              .filter(([, value]) => value.trim())
+              .map(([label, value]) => (
+                <Text key={label}>
+                  {label} : <Text style={s.strong}>{value}</Text>
+                </Text>
+              ))}
+          </View>
+        )}
+        {closingSections(doc).length > 0 && (
+          <View style={{ flex: 1, marginTop: hasBank ? 26 : 28 }}>
+            {closingSections(doc).map((section) => (
+              <View key={section.id} style={{ marginBottom: 10 }}>
+                {/* Keeps the heading with at least a line of its text. */}
+                <Text style={s.notesTitle} minPresenceAhead={24}>
+                  {section.title.toUpperCase()}
+                </Text>
+                <Text style={{ color: MUTED, fontSize: 8.5 }}>
+                  {section.text}
+                </Text>
+              </View>
             ))}
-        </View>
-      )}
-
-      {doc.notes && (
-        <View style={s.notes}>
-          {/* Keeps the heading with at least a line of the notes. */}
-          <Text style={s.notesTitle} minPresenceAhead={24}>
-            {invoice ? "PAYMENT TERMS" : "TERMS & NOTES"}
-          </Text>
-          <Text style={{ color: MUTED, fontSize: 8.5 }}>{doc.notes}</Text>
-        </View>
-      )}
+          </View>
+        )}
+      </View>
     </Page>
   );
 }

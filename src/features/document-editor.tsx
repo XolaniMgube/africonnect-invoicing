@@ -17,6 +17,7 @@ import {
   CheckCircle2,
   Link2,
   UserPlus,
+  FileText,
 } from "lucide-react";
 import { useData } from "@/components/provider";
 import {
@@ -35,12 +36,13 @@ import {
   blankDocument,
   calculate,
   clone,
+  dateLabel,
+  emailedLock,
   endDateFor,
   money,
   nextNumber,
   NUMBER_MAX,
   numberTaken,
-  reviseDocument,
   validateDocument,
 } from "@/domain/documents";
 import type {
@@ -54,7 +56,12 @@ import { DocumentPreview } from "./document-preview";
 import { PaymentsPanel, StatusBadge } from "./payments";
 import { EmailPanel } from "./email";
 import { RemindersPanel } from "./reminders";
-import { revisionBlocked } from "@/domain/receivables";
+import {
+  currentInvoice,
+  latestVersion,
+  shownNumber,
+  versionsOf,
+} from "@/domain/receivables";
 import { LineAmounts } from "./line-amounts";
 import { RecordForm, blankCustomer } from "./records";
 export function NewDocument() {
@@ -115,7 +122,8 @@ function Editor({
   initial?: BusinessDocument;
   kind: BusinessDocument["kind"];
 }) {
-  const { db, saveDocument, convertQuotation, notify } = useData();
+  const { db, saveDocument, convertQuotation, markDownloaded, notify } =
+    useData();
   const router = useRouter();
   const [doc, setDoc] = useState<BusinessDocument>(() =>
     initial ? clone(initial) : blankDocument(business, kind),
@@ -129,13 +137,21 @@ function Editor({
   const [saving, setSaving] = useState(false);
   const [converting, setConverting] = useState(false);
   const [newCustomer, setNewCustomer] = useState<Customer | null>(null);
+  // Editing an issued document (it keeps its place; saving makes a version).
+  const [editing, setEditing] = useState(false);
+  // A typed number another document already has, and the one to use instead.
+  const [duplicate, setDuplicate] = useState<{
+    typed: string;
+    suggested: string;
+  } | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const errorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (errors.length) errorRef.current?.focus();
   }, [errors]);
   const issued = doc.status === "issued";
-  const readOnly = issued;
+  const readOnly = issued && !editing;
+  const emailed = issued && !!db && emailedLock(db, doc);
   const locked = readOnly || business.archived;
   const dirty = !readOnly && JSON.stringify(doc) !== baseline;
   useUnsavedChanges(dirty);
@@ -156,21 +172,50 @@ function Editor({
       lines: d.lines.map((l) => (l.id === id ? { ...l, ...partial } : l)),
     }));
   const suggested = nextNumber(db.documents, business, kind);
+  // An issued document that was edited, or an invoice with payments, goes
+  // out as its version (e.g. LCI-0006-1; payments and balance listed).
+  const current = readOnly ? currentInvoice(db, doc) : doc;
+  const officialNumber = issued ? shownNumber(db, doc) : doc.number;
+  const latest = issued ? latestVersion(db, doc) : undefined;
+  // The number the next saved edit gets: the pending version's, or the next.
+  const editNumber =
+    latest && !latest.sentAt
+      ? latest.number
+      : `${doc.number}-${(latest?.version ?? 0) + 1}`;
   const liveDoc = {
-    ...(readOnly || doc.sourceQuotationId || doc.revisionOfId
-      ? doc
-      : {
-          ...doc,
-          snapshot: {
-            issuer: business,
-            customer:
-              customers.find((c) => c.id === doc.customerId) ||
-              doc.snapshot.customer,
-          },
-        }),
-    // A draft shows the number it will get if one was typed.
-    number: readOnly ? doc.number : (doc.requestedNumber ?? "").trim(),
+    ...(readOnly
+      ? current
+      : issued || doc.sourceQuotationId || doc.revisionOfId
+        ? doc
+        : {
+            ...doc,
+            snapshot: {
+              issuer: business,
+              customer:
+                customers.find((c) => c.id === doc.customerId) ||
+                doc.snapshot.customer,
+            },
+          }),
+    // A draft shows the number it will get if one was typed; an issued
+    // document being edited shows the number the edit will get.
+    number: readOnly
+      ? current.number
+      : issued
+        ? editNumber
+        : (doc.requestedNumber ?? "").trim(),
   };
+  /** A typed number another document has: say so, and offer the next one. */
+  function checkNumber() {
+    const typed = (doc.requestedNumber ?? "").trim();
+    if (!typed) {
+      set({ requestedNumber: undefined });
+      return true;
+    }
+    if (!numberTaken(db!.documents, { ...doc, number: typed }, db!.versions))
+      return true;
+    setDuplicate({ typed, suggested });
+    return false;
+  }
   const totals = calculate(doc.lines, doc.taxRate, doc.discountAmount);
   const title = kind === "invoice" ? "Invoice" : "Quotation";
   const linkedInvoiceId = db.documents.find(
@@ -178,13 +223,13 @@ function Editor({
   )?.linkedInvoiceId;
   async function save(issue = false) {
     if (saving) return;
+    if (issued) return saveEdit();
+    if (!checkNumber()) {
+      setIssuing(false);
+      return;
+    }
     const toSave = { ...liveDoc, number: "" };
     const validation = validateDocument(toSave);
-    const requested = (doc.requestedNumber ?? "").trim();
-    const taken =
-      requested && numberTaken(db!.documents, { ...toSave, number: requested });
-    if (taken) validation.push(taken);
-
     if (validation.length) {
       setErrors(validation);
       setIssuing(false);
@@ -212,28 +257,32 @@ function Editor({
     }
     setSaving(false);
   }
-  async function revise() {
-    if (saving) return;
-    const blocked = revisionBlocked(db!, doc);
-    if (blocked) {
-      notify(blocked, true);
-      return;
-    }
-    const draft = db!.documents.find(
-      (d) => d.revisionOfId === doc.id && d.status === "draft",
-    );
-    if (draft) {
-      router.push(`/documents/${draft.id}`);
+  /** Saves an edit of the issued document as its next version. */
+  async function saveEdit() {
+    const toSave = { ...liveDoc, number: doc.number };
+    const validation = validateDocument(toSave);
+    if (validation.length) {
+      setErrors(validation);
       return;
     }
     setSaving(true);
     const saved = await saveDocument(
-      reviseDocument(doc),
+      toSave,
       false,
-      "Draft revision created. The issued original is unchanged.",
+      `Changes saved. The ${kind} is now ${editNumber}.`,
     );
-    if (saved) router.push(`/documents/${saved.id}`);
+    if (saved) {
+      setDoc(saved);
+      setBaseline(JSON.stringify(saved));
+      setErrors([]);
+      setEditing(false);
+    }
     setSaving(false);
+  }
+  function stopEditing() {
+    setDoc(JSON.parse(baseline));
+    setErrors([]);
+    setEditing(false);
   }
   async function exportPdf() {
     setPdfBusy(true);
@@ -241,6 +290,8 @@ function Editor({
       const { downloadPDF } = await import("@/pdf/document-pdf");
       await downloadPDF(liveDoc);
       notify("PDF download prepared.");
+      // A downloaded version has been given out: later edits get a new number.
+      if (readOnly) void markDownloaded(doc.id);
     } catch {
       notify(
         "The PDF could not be generated. Check the business logo and try again.",
@@ -268,11 +319,13 @@ function Editor({
       </Link>
       <PageHeading
         eyebrow={kind.toUpperCase()}
-        title={doc.number || `Draft ${kind}`}
+        title={officialNumber || `Draft ${kind}`}
         description={
-          issued
-            ? `Issued by ${doc.snapshot.issuer.name}. Preserved exactly as issued.`
-            : "Draft only. An official number is assigned when you issue it."
+          editing
+            ? `Editing. Saving changes makes it ${editNumber}.`
+            : issued
+              ? `Issued by ${doc.snapshot.issuer.name}.`
+              : "Draft only. An official number is assigned when you issue it."
         }
       >
         <StatusBadge db={db} doc={doc} />
@@ -282,13 +335,53 @@ function Editor({
         </Button>
         <Button
           variant="secondary"
-          disabled={pdfBusy}
+          disabled={pdfBusy || editing}
           onClick={() => void exportPdf()}
         >
           <Download size={17} />
           {pdfBusy ? "Preparing PDF…" : "Download PDF"}
         </Button>
       </PageHeading>
+      {readOnly && !current.statement && current.number !== doc.number && (
+        <div className="info-note" role="note">
+          <FileText size={20} />
+          <span>
+            {`Edited version ${current.number} of ${doc.number}.`}
+            {latest?.sentAt && current.number === latest.number
+              ? ` Given out ${dateLabel(latest.sentAt.slice(0, 10))}; the next edit gets a new number.`
+              : " Until it’s emailed or downloaded, further edits keep this number."}
+          </span>
+        </div>
+      )}
+      {readOnly && versionsOf(db, doc).length > 0 && (
+        <div className="info-note version-history">
+          <span>
+            Versions: {doc.number} (original)
+            {versionsOf(db, doc).map((v) => (
+              <span key={v.id}>
+                {" · "}
+                {v.number}{" "}
+                {v.sentAt
+                  ? `(given out ${dateLabel(v.sentAt.slice(0, 10))})`
+                  : "(not given out yet)"}
+              </span>
+            ))}
+          </span>
+        </div>
+      )}
+      {current.statement && (
+        <div className="info-note" role="note">
+          <FileText size={20} />
+          <span>
+            {current.number === officialNumber
+              ? `Updated invoice ${current.number} (original ${doc.number}): it lists the payments recorded and the balance due.`
+              : `Payments were recorded since this invoice was last sent. The next email or reminder sends the updated invoice as ${current.number}, listing the payments and the balance due.`}
+            {latest?.sentAt &&
+              current.number === officialNumber &&
+              ` Sent ${dateLabel(latest.sentAt.slice(0, 10))}.`}
+          </span>
+        </div>
+      )}
       {doc.revisionOfId && (
         <div className="info-note">
           Revision of{" "}
@@ -329,18 +422,26 @@ function Editor({
           <div className="issued-banner">
             <LockKeyhole size={20} />
             <div>
-              <strong>Issued and preserved</strong>
-              <p>
-                Changes to business details, customers or prices elsewhere will
-                not affect it. Editing creates a separate draft revision.
-                Issuing that revision assigns the next available number.
-              </p>
+              <strong>Issued {kind}</strong>
+              {emailed ? (
+                <p>
+                  It was emailed to the client, so it can’t be edited. To change
+                  it, cancel it and issue a new invoice. Payments can still be
+                  recorded.
+                </p>
+              ) : (
+                <p>
+                  Changes to business details, customers or prices elsewhere
+                  will not affect it. Editing it keeps it here and gives the
+                  edited version the number {editNumber}.
+                </p>
+              )}
             </div>
-            {!business.archived && (
+            {!business.archived && !emailed && (
               <Button
                 variant="secondary"
                 disabled={saving}
-                onClick={() => void revise()}
+                onClick={() => setEditing(true)}
               >
                 <PencilLine size={16} />
                 Edit {kind}
@@ -367,13 +468,23 @@ function Editor({
           <PaymentsPanel doc={doc} />
           <EmailPanel doc={doc} />
           <RemindersPanel doc={doc} />
-          <DocumentPreview doc={doc} />
+          <DocumentPreview doc={current} />
         </>
       ) : (
         <>
           {business.archived && (
             <div className="info-note">
               Restore this business to edit or issue this draft.
+            </div>
+          )}
+          {editing && (
+            <div className="info-note" role="note">
+              <PencilLine size={20} />
+              <span>
+                You’re editing issued {kind} {officialNumber}. Saving changes
+                gives it the number {editNumber}; it stays one document in the
+                list.
+              </span>
             </div>
           )}
           {errors.length > 0 && (
@@ -464,10 +575,14 @@ function Editor({
                         }
                       />
                     </Field>
-                    {kind === "invoice" && business.isSuper && (
+                    {kind === "invoice" && (
                       <Field
                         label="Due date"
-                        hint="Used for Overdue and reminders. Not printed on the invoice."
+                        hint={
+                          business.isSuper
+                            ? "Printed on the invoice; used for Overdue and reminders."
+                            : "Printed on the invoice."
+                        }
                       >
                         <input
                           type="date"
@@ -478,30 +593,40 @@ function Editor({
                         />
                       </Field>
                     )}
-                    <Field
-                      label={
-                        kind === "invoice"
-                          ? "Invoice number"
-                          : "Quotation number"
-                      }
-                      hint={`Leave empty for the next number (${suggested}), assigned on issue. Or type the number to use, e.g. to continue from a client’s own numbering; later documents continue from it.`}
-                    >
-                      <input
-                        value={doc.requestedNumber ?? ""}
-                        placeholder={suggested}
-                        maxLength={NUMBER_MAX}
-                        onChange={(e) =>
-                          set({ requestedNumber: e.target.value })
+                    {!issued && (
+                      <Field
+                        label={
+                          kind === "invoice"
+                            ? "Invoice number"
+                            : "Quotation number"
                         }
-                      />
-                    </Field>
+                        hint="The next number. Change it to continue from a client’s own numbering; later documents continue from the highest number."
+                      >
+                        <input
+                          value={doc.requestedNumber ?? suggested}
+                          maxLength={NUMBER_MAX}
+                          onChange={(e) =>
+                            set({
+                              // Unchanged means "the next number" (even if
+                              // another document takes this one first).
+                              requestedNumber:
+                                e.target.value.trim() === suggested
+                                  ? undefined
+                                  : e.target.value,
+                            })
+                          }
+                          onBlur={() => checkNumber()}
+                        />
+                      </Field>
+                    )}
                   </div>
                   <Field
                     label={
                       kind === "invoice" ? "Payment terms" : "Quotation terms"
                     }
                   >
-                    <input
+                    <textarea
+                      rows={2}
                       value={doc.terms}
                       maxLength={1000}
                       onChange={(e) => set({ terms: e.target.value })}
@@ -704,35 +829,57 @@ function Editor({
                   </span>
                   <strong>{money(totals.total)}</strong>
                 </div>
-                <>
-                  <Button
-                    variant="secondary"
-                    disabled={locked || saving}
-                    onClick={() => save()}
-                  >
-                    <Save size={17} />
-                    Save draft
-                  </Button>
-                  <Button
-                    disabled={locked || saving}
-                    onClick={() => {
-                      const e = validateDocument(liveDoc);
-                      setErrors(e);
-                      if (!e.length) setIssuing(true);
-                    }}
-                  >
-                    <Send size={17} />
-                    Issue {kind}
-                  </Button>
-                </>
+                {editing ? (
+                  <>
+                    <Button
+                      disabled={locked || saving || !dirty}
+                      onClick={() => void save()}
+                    >
+                      <Save size={17} />
+                      Save changes
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      disabled={saving}
+                      onClick={stopEditing}
+                    >
+                      Cancel editing
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      variant="secondary"
+                      disabled={locked || saving}
+                      onClick={() => save()}
+                    >
+                      <Save size={17} />
+                      Save draft
+                    </Button>
+                    <Button
+                      disabled={locked || saving}
+                      onClick={() => {
+                        if (!checkNumber()) return;
+                        const e = validateDocument(liveDoc);
+                        setErrors(e);
+                        if (!e.length) setIssuing(true);
+                      }}
+                    >
+                      <Send size={17} />
+                      Issue {kind}
+                    </Button>
+                  </>
+                )}
                 <small>
-                  {dirty
-                    ? "Unsaved changes"
-                    : initial
-                      ? "All changes saved"
-                      : "Not saved yet"}
-                  <br />
-                  Editing an issued document creates a new draft revision.
+                  {editing
+                    ? dirty
+                      ? `Unsaved changes. Saving makes it ${editNumber}.`
+                      : "No changes yet"
+                    : dirty
+                      ? "Unsaved changes"
+                      : initial
+                        ? "All changes saved"
+                        : "Not saved yet"}
                 </small>
               </section>
               <div className="editor-tip">
@@ -765,7 +912,7 @@ function Editor({
         open={issuing}
         onOpenChange={setIssuing}
         title={`Issue this ${kind}?`}
-        description={`This assigns the next available number and preserves the ${kind}. Later edits create a separate draft revision; the issued original stays unchanged.`}
+        description={`This gives it the number ${(doc.requestedNumber ?? "").trim() || suggested}. Edits after that keep it in the list with a new number, e.g. ${(doc.requestedNumber ?? "").trim() || suggested}-1.`}
       >
         <div className="issue-review">
           <span>{liveDoc.snapshot.customer.name}</span>
@@ -777,6 +924,31 @@ function Editor({
           </Button>
           <Button disabled={saving} onClick={() => save(true)}>
             Confirm & issue
+          </Button>
+        </div>
+      </Modal>
+      <Modal
+        open={!!duplicate}
+        onOpenChange={(open) => {
+          if (open) return;
+          set({ requestedNumber: undefined });
+          setDuplicate(null);
+        }}
+        title="Number already used"
+        description={
+          duplicate
+            ? `${duplicate.typed} is already used by another ${kind} of ${business.name}. Use ${duplicate.suggested}, the next number.`
+            : ""
+        }
+      >
+        <div className="dialog-actions">
+          <Button
+            onClick={() => {
+              set({ requestedNumber: undefined });
+              setDuplicate(null);
+            }}
+          >
+            OK
           </Button>
         </div>
       </Modal>

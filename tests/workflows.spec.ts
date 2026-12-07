@@ -236,9 +236,7 @@ test("invoice draft, scoped selectors, calculations, persistence, unsaved warnin
     .getByRole("button", { name: "Issue invoice", exact: true })
     .click();
   await page.getByRole("button", { name: "Confirm & issue" }).click();
-  await expect(
-    page.getByText("Issued and preserved", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("Issued invoice", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Save draft", exact: true }),
   ).toHaveCount(0);
@@ -268,9 +266,7 @@ test("invoice draft, scoped selectors, calculations, persistence, unsaved warnin
   await page.getByRole("button", { name: "Log out" }).click();
   await login(page);
   await page.goto(url);
-  await expect(
-    page.getByText("Issued and preserved", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("Issued invoice", { exact: true })).toBeVisible();
 });
 test("quotation creation, preview, issue, linked conversion and duplicate prevention", async ({
   page,
@@ -295,7 +291,7 @@ test("quotation creation, preview, issue, linked conversion and duplicate preven
   // The previous route stays mounted (hidden), so match the visible copy.
   await expect(
     page
-      .getByText("Issued and preserved", { exact: true })
+      .getByText("Issued quotation", { exact: true })
       .filter({ visible: true }),
   ).toBeVisible();
   await expect(page).toHaveURL(/\/documents\/[0-9a-f-]{36}$/);
@@ -396,67 +392,101 @@ test("empty business: inline customer, business-switch warning and a fresh edito
   await expect(page.getByRole("option")).toHaveCount(2);
   await expect(page.getByRole("option", { name: /Lindiwe/ })).toHaveCount(0);
 });
-test("issued invoices and quotations create linked, unnumbered draft revisions", async ({
+test("editing issued invoices and quotations keeps one document with suffixed numbers", async ({
   page,
 }) => {
   await login(page);
-  for (const [kind, id, next] of [
-    ["invoice", "green-doc-0", "GG-INV-0004"],
-    ["quotation", "green-doc-3", "GG-QUO-0002"],
+  for (const [kind, id, number] of [
+    ["invoice", "green-doc-0", "GG-INV-0001"],
+    ["quotation", "green-doc-3", "GG-QUO-0001"],
   ]) {
-    const original = (
-      (await storage(page)).documents || createFixtures().documents
-    ).find((d: { id: string }) => d.id === id);
     await page.goto(`/documents/${id}`);
+    const count = (
+      (await storage(page)).documents || createFixtures().documents
+    ).length;
+    const heading = (name: string) =>
+      page
+        .getByRole("heading", { name, exact: true })
+        .filter({ visible: true });
+    await expect(heading(number)).toBeVisible();
     await page
       .getByRole("button", { name: `Edit ${kind}`, exact: true })
       .click();
-    await expect(page).toHaveURL(/\/documents\/[0-9a-f-]{36}$/);
-    const revisionUrl = page.url();
+    await expect(page).toHaveURL(new RegExp(`/documents/${id}$`));
     await expect(
-      page.getByRole("heading", { name: `Draft ${kind}`, exact: true }),
+      page.getByText(`Saving changes makes it ${number}-1.`),
     ).toBeVisible();
     await page.getByLabel("Quantity", { exact: true }).first().fill("10");
-    await page.getByRole("button", { name: "Save draft", exact: true }).click();
-    await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible();
-    await page.reload();
+    await page
+      .getByRole("button", { name: "Save changes", exact: true })
+      .click();
     await expect(
-      page.getByLabel("Quantity", { exact: true }).first(),
-    ).toHaveValue("10");
-    const draft = (await storage(page)).documents.find((d: { id: string }) =>
-      revisionUrl.endsWith(d.id),
+      page.getByText(`Changes saved. The ${kind} is now ${number}-1.`),
+    ).toBeVisible();
+    await expect(heading(`${number}-1`)).toBeVisible();
+    await expect(page.locator(".document-paper:visible")).toContainText(
+      `${number}-1`,
     );
-    expect(draft.number).toBe("");
-    expect(draft.revisionOfId).toBe(id);
-    expect(
-      (await storage(page)).documents.find((d: { id: string }) => d.id === id),
-    ).toEqual(original);
-    // Reopening Edit resumes the existing draft instead of creating another.
-    await page.goto(`/documents/${id}`);
+    let saved = (await storage(page)).documents.find(
+      (d: { id: string }) => d.id === id,
+    );
+    expect(saved.number).toBe(number);
+    expect(saved.edits).toBe(1);
+    expect((await storage(page)).documents.length).toBe(count);
+    // Edited again before it's given out: it keeps -1.
     await page
       .getByRole("button", { name: `Edit ${kind}`, exact: true })
       .click();
-    await expect(page).toHaveURL(revisionUrl);
+    await page.getByLabel("Quantity", { exact: true }).first().fill("11");
     await page
-      .getByRole("button", { name: `Issue ${kind}`, exact: true })
+      .getByRole("button", { name: "Save changes", exact: true })
       .click();
-    await page.getByRole("button", { name: "Confirm & issue" }).click();
-    await expect(
-      page.getByRole("heading", { name: next, exact: true }),
-    ).toBeVisible();
-    await page.reload();
-    expect(
-      (await storage(page)).documents.find((d: { id: string }) => d.id === id),
-    ).toEqual(original);
+    await expect(heading(`${number}-1`)).toBeVisible();
+    // Downloading gives it out: the next edit is -2.
+    const download = page.waitForEvent("download");
     await page
-      .getByRole("link", { name: original.number, exact: true })
+      .getByRole("button", { name: "Download PDF", exact: true })
       .click();
+    expect((await download).suggestedFilename()).toBe(`${number}-1.pdf`);
+    await expect(page.locator(".version-history")).toContainText(
+      `${number}-1 (given out`,
+    );
+    await page
+      .getByRole("button", { name: `Edit ${kind}`, exact: true })
+      .click();
+    await page.getByLabel("Quantity", { exact: true }).first().fill("12");
+    await page
+      .getByRole("button", { name: "Save changes", exact: true })
+      .click();
+    await expect(heading(`${number}-2`)).toBeVisible();
+    saved = (await storage(page)).documents.find(
+      (d: { id: string }) => d.id === id,
+    );
+    expect(saved.edits).toBe(3);
+    // Cancelling an edit leaves it unchanged.
+    await page
+      .getByRole("button", { name: `Edit ${kind}`, exact: true })
+      .click();
+    await page.getByLabel("Quantity", { exact: true }).first().fill("99");
+    await page
+      .getByRole("button", { name: "Cancel editing", exact: true })
+      .click();
+    await expect(heading(`${number}-2`)).toBeVisible();
+    // The list shows the document once, with its current number.
+    await page.goto(`/businesses/green`);
+    if (kind === "quotation")
+      await page
+        .getByRole("tab", { name: /Quotations/ })
+        .filter({ visible: true })
+        .click();
     await expect(
-      page.getByRole("heading", { name: original.number, exact: true }),
+      page
+        .getByRole("link", { name: `Open ${number}-2` })
+        .filter({ visible: true }),
     ).toBeVisible();
     await expect(
-      page.getByRole("link", { name: next, exact: true }),
-    ).toBeVisible();
+      page.getByRole("link", { name: `Open ${number}`, exact: true }),
+    ).toHaveCount(0);
   }
 });
 test("drafts without prefixes receive numbers only when issued", async ({
@@ -472,10 +502,12 @@ test("drafts without prefixes receive numbers only when issued", async ({
   await expect(page.getByText("Business profile saved.")).toBeVisible();
   for (let i = 0; i < 2; i++) {
     await page.goto("/businesses/glen/documents/new?kind=invoice");
-    // Empty means "the next number", shown as the placeholder.
+    // The field shows the next number.
     await expect(
-      page.getByLabel("Invoice number", { exact: true }),
-    ).toHaveAttribute("placeholder", "0004");
+      page
+        .getByLabel("Invoice number", { exact: true })
+        .filter({ visible: true }),
+    ).toHaveValue("0004");
     await pickCustomer(page, "Mahlangu Property Group");
     await page.getByRole("button", { name: "Add custom line" }).click();
     await page.getByLabel("Line 1 name").fill("Work");
@@ -507,13 +539,13 @@ test("short and multipage PDF downloads contain real PDF data", async ({
     const download = await event;
     const path = await download.path();
     const data = await fs.readFile(path!);
+    await download.saveAs(`test-results/${id}.pdf`);
     expect(data.subarray(0, 4).toString()).toBe("%PDF");
     expect(data.length).toBeGreaterThan(2000);
     const pages = [...data.toString("latin1").matchAll(/\/Type \/Page\b/g)]
       .length;
     if (id === "glen-doc-2") expect(pages).toBeGreaterThan(1);
     else expect(pages).toBe(1);
-    await download.saveAs(`test-results/${id}.pdf`);
   }
 });
 test("failed saves and malformed records preserve data; responsive layouts have no page overflow", async ({
@@ -635,16 +667,12 @@ test("discounts balance on new and edited invoices/quotations, previews, PDFs an
     await page
       .getByRole("button", { name: `Edit ${kind}`, exact: true })
       .click();
-    // Editing an issued document opens a separate draft revision.
-    await expect(page).not.toHaveURL(issuedUrl);
-    await expect(
-      page.getByRole("heading", { name: `Draft ${kind}`, exact: true }),
-    ).toBeVisible();
+    // Editing an issued document keeps it in place.
+    await expect(page).toHaveURL(issuedUrl);
     await discount().fill("250");
     await page
-      .getByRole("button", { name: `Issue ${kind}`, exact: true })
+      .getByRole("button", { name: "Save changes", exact: true })
       .click();
-    await page.getByRole("button", { name: "Confirm & issue" }).click();
     const totals = page.locator(".document-paper:visible .paper-totals");
     await expect(totals).toContainText("Discount");
     await expect(totals).toContainText("250,00");
@@ -656,13 +684,6 @@ test("discounts balance on new and edited invoices/quotations, previews, PDFs an
       .click();
     await (await downloadEvent).saveAs(`test-results/discount-${kind}.pdf`);
     await page.reload();
-    await expect(totals).toContainText("862,50");
-    // The issued original keeps its own discount and total.
-    await page.goto(issuedUrl);
-    await expect(
-      page.locator(".document-paper:visible .paper-totals"),
-    ).toContainText("920,00");
-    await page.goBack();
     await expect(totals).toContainText("862,50");
     if (kind === "quotation") {
       await page
@@ -757,12 +778,12 @@ test("businesses choose a document template; issued documents keep theirs", asyn
   await page.getByRole("button", { name: "Preview design" }).click();
   const sample = page.getByRole("dialog", { name: "Sample invoice" });
   await expect(sample.locator(".exec-paper")).toContainText("Invoice to :");
-  // Executive shows neither the closing line nor the payment terms.
+  // Executive leaves out the closing line; the payment terms are printed.
   await expect(sample.locator(".exec-paper")).not.toContainText(
     /thank you for your service/i,
   );
-  await expect(sample.locator(".exec-paper")).not.toContainText(
-    "Payment within",
+  await expect(sample.locator(".exec-paper")).toContainText(
+    "Payment within 30 days.",
   );
   await page.keyboard.press("Escape");
   await page
@@ -827,6 +848,58 @@ test("businesses choose a document template; issued documents keep theirs", asyn
   await page
     .locator(".exec-paper:visible")
     .screenshot({ path: "test-results/executive-phone.png" });
+});
+test("business default terms and notes pre-fill new documents and print in every template", async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto("/businesses/glen/settings");
+  await page
+    .getByLabel("Default payment terms")
+    .fill("EFT only. Pay within 14 days.");
+  await page.getByLabel("Default quotation terms").fill("");
+  await page
+    .getByLabel("Default document notes")
+    .fill("Thanks for your business.");
+  await page
+    .getByRole("button", { name: "Save business", exact: true })
+    .click();
+  await expect(page.getByText("Business profile saved.")).toBeVisible();
+
+  // Filled-in defaults are pre-filled and stay editable.
+  await page.goto("/businesses/glen/documents/new?kind=invoice");
+  const terms = page.getByLabel("Payment terms", { exact: true });
+  await expect(terms).toHaveValue("EFT only. Pay within 14 days.");
+  await expect(page.getByLabel("Document notes")).toHaveValue(
+    "Thanks for your business.",
+  );
+  await terms.fill("EFT only. Pay within 7 days.");
+  await expect(terms).toHaveValue("EFT only. Pay within 7 days.");
+  // An empty default leaves the field empty.
+  await page.goto("/businesses/glen/documents/new?kind=quotation");
+  await expect(page.getByLabel("Quotation terms", { exact: true })).toHaveValue(
+    "",
+  );
+
+  // Every template prints both, under their own headings.
+  await page.goto("/businesses/glen/settings");
+  for (const [template, paper] of [
+    ["Classic", ".document-paper"],
+    ["Executive", ".exec-paper"],
+    ["Modern", ".mod-paper"],
+  ]) {
+    await page.locator(".template-option", { hasText: template }).click();
+    await page.getByRole("button", { name: "Preview design" }).click();
+    const sample = page.getByRole("dialog", { name: "Sample invoice" });
+    await expect(sample.locator(paper)).toContainText(/payment terms/i);
+    await expect(sample.locator(paper)).toContainText(
+      "EFT only. Pay within 14 days.",
+    );
+    await expect(sample.locator(paper)).toContainText(
+      "Thanks for your business.",
+    );
+    await page.keyboard.press("Escape");
+  }
 });
 test("the Modern template shows the ring, tinted total and contact bar", async ({
   page,
@@ -1065,7 +1138,7 @@ test("admins manage roles, super businesses and access", async ({ page }) => {
     ),
   ).toBe(true);
 });
-test("super businesses record payments, due dates and cancellations; revisions supersede", async ({
+test("super businesses record payments, due dates and cancellations; edits keep payments", async ({
   page,
 }) => {
   page.on("dialog", (dialog) => void dialog.accept());
@@ -1087,7 +1160,8 @@ test("super businesses record payments, due dates and cancellations; revisions s
   await due.fill("2099-12-31");
   await panel.getByRole("button", { name: "Save due date" }).click();
   await expect(page.getByText("Due date updated.")).toBeVisible();
-  await expect(panel.locator(".badge")).toHaveText("Unpaid");
+  // Not emailed yet: still "Issued".
+  await expect(panel.locator(".badge")).toHaveText("Issued");
 
   await panel.getByRole("button", { name: "Record payment" }).click();
   await panel.getByLabel("Amount (R)").fill("500");
@@ -1098,16 +1172,22 @@ test("super businesses record payments, due dates and cancellations; revisions s
   await expect(panel).toContainText("EFT-123");
   await expect(panel).toContainText("R 500,00");
 
-  // An invoice with payments can't be revised or cancelled.
-  await page.getByRole("button", { name: "Edit invoice", exact: true }).click();
-  await expect(
-    page.getByText(
-      "This invoice has payments recorded. Delete them before editing it.",
-    ),
-  ).toBeVisible();
+  // An invoice with payments can't be cancelled; it can be edited, but not
+  // below what was paid.
   await expect(
     panel.getByRole("button", { name: "Cancel invoice" }),
   ).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit invoice", exact: true }).click();
+  for (const price of await page
+    .getByLabel("Unit price (R)")
+    .filter({ visible: true })
+    .all())
+    await price.fill("1");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(page.getByText(/less than the .* already paid/)).toBeVisible();
+  await page
+    .getByRole("button", { name: "Cancel editing", exact: true })
+    .click();
 
   // Paying the rest (the form suggests the balance).
   await panel.getByRole("button", { name: "Record payment" }).click();
@@ -1131,6 +1211,28 @@ test("super businesses record payments, due dates and cancellations; revisions s
         localStorage.getItem("africonnect-invoicing:v1")!,
       ).documents.find((d: { id: string }) => d.id === "glen-doc-0").date,
   );
+  // Only an emailed invoice turns overdue: record it as emailed.
+  await page.evaluate(() => {
+    const key = "africonnect-invoicing:v1";
+    const db = JSON.parse(localStorage.getItem(key)!);
+    db.emails.push({
+      id: "sent-1",
+      documentId: "glen-doc-0",
+      businessId: "glen",
+      kind: "invoice",
+      recipients: ["a@b.co"],
+      cc: [],
+      subject: "Invoice",
+      status: "demo",
+      error: "",
+      invoiceNumber: "GZ-INV-0001",
+      sentCopy: "",
+      sentCopyError: "",
+      createdAt: new Date().toISOString(),
+    });
+    localStorage.setItem(key, JSON.stringify(db));
+  });
+  await page.reload();
   await due.fill(issuedOn);
   await panel.getByRole("button", { name: "Save due date" }).click();
   await expect(panel.locator(".badge")).toHaveText("Overdue");
@@ -1159,26 +1261,17 @@ test("super businesses record payments, due dates and cancellations; revisions s
   await expect(page.getByText("Invoice restored.")).toBeVisible();
   await expect(panel.locator(".badge")).not.toHaveText("Cancelled");
 
-  // Issuing a revision supersedes the original.
+  // Editing it keeps its payments panel and gives it a suffixed number.
   await page.getByRole("button", { name: "Edit invoice", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Draft invoice", exact: true }),
-  ).toBeVisible();
   await expect(
     page.getByLabel("Due date").filter({ visible: true }),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Issue invoice", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Confirm & issue" }).click();
+  await page.getByLabel("Quantity", { exact: true }).first().fill("3");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
   await expect(
-    page.getByRole("link", { name: "GZ-INV-0003" }).filter({ visible: true }),
+    page.getByRole("heading", { name: "GZ-INV-0003-1", exact: true }),
   ).toBeVisible();
-  await page.goto("/documents/glen-doc-2");
-  await expect(
-    page.locator(".page-heading .badge").filter({ visible: true }),
-  ).toHaveText("Superseded");
-  await expect(page.getByRole("region", { name: "Payments" })).toHaveCount(0);
+  await expect(panel).toBeVisible();
 });
 test("super businesses email issued invoices (recorded as demo in the browser-only app)", async ({
   page,
@@ -1204,10 +1297,18 @@ test("super businesses email issued invoices (recorded as demo in the browser-on
   await page
     .getByLabel("Send invoices from")
     .fill("info@africonnectsolutions.co.za");
+  // Two default CC addresses, copied on every email unless removed.
+  await page.getByLabel("Default CC 1 (optional)").fill("boss@example.com");
+  await page.getByLabel("Default CC 2 (optional)").fill("books@example.com");
   await page
     .getByRole("button", { name: "Save business", exact: true })
     .click();
   await expect(page.getByText("Business profile saved.")).toBeVisible();
+  expect(
+    (await storage(page)).businesses.find(
+      (b: { id: string }) => b.id === "glen",
+    ).defaultCc,
+  ).toEqual(["boss@example.com", "books@example.com"]);
 
   await page.goto("/documents/glen-doc-0");
   await expect(card).toContainText("Not emailed yet.");
@@ -1227,6 +1328,15 @@ test("super businesses email issued invoices (recorded as demo in the browser-on
   await expect(dialog.getByLabel("Message")).toHaveValue(
     /Good day Sipho Example/,
   );
+  // The defaults are pre-filled; one is removed for this email only.
+  await expect(dialog.locator(".cc-chip")).toHaveText([
+    "boss@example.com",
+    "books@example.com",
+  ]);
+  await dialog
+    .getByRole("button", { name: "Remove books@example.com" })
+    .click();
+  await expect(dialog.locator(".cc-chip")).toHaveText(["boss@example.com"]);
   await dialog.getByLabel("CC (optional)").fill("not valid");
   await dialog.getByRole("button", { name: "Send", exact: true }).click();
   await expect(dialog.getByRole("alert")).toContainText("not");
@@ -1239,10 +1349,64 @@ test("super businesses email issued invoices (recorded as demo in the browser-on
   await expect(card).toContainText(
     "Invoice GZ-INV-0001 from Glen Zamba Construction",
   );
-  await expect(card).toContainText("cc finance@example.com");
+  await expect(card).toContainText("cc boss@example.com, finance@example.com");
+  await expect(card).not.toContainText("books@example.com");
   await expect(card.locator(".badge")).toHaveText("Demo");
   await page.reload();
   await expect(card.locator(".badge")).toHaveText("Demo");
+  // Emailed to the client: it can no longer be edited.
+  await expect(
+    page.getByText("It was emailed to the client, so it can’t be edited."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Edit invoice", exact: true }),
+  ).toHaveCount(0);
+});
+test("super businesses email issued quotations with the default CC; no reminders", async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto("/admin");
+  await page.getByLabel("Super business: Glen Zamba Construction").check();
+  await expect(page.getByText("is now a super business.")).toBeVisible();
+  await page.goto("/businesses/glen/settings");
+  await page
+    .getByLabel("Send invoices from")
+    .fill("info@africonnectsolutions.co.za");
+  await page.getByLabel("Default CC 1 (optional)").fill("boss@example.com");
+  await page
+    .getByRole("button", { name: "Save business", exact: true })
+    .click();
+  await expect(page.getByText("Business profile saved.")).toBeVisible();
+
+  await page.goto("/documents/glen-doc-3");
+  const card = page.getByRole("region", { name: "Email" });
+  await expect(card).toContainText("Not emailed yet.");
+  await expect(page.locator(".badge.issued")).toHaveText("Issued");
+  await card.getByRole("button", { name: "Send quotation" }).click();
+  const dialog = page.getByRole("dialog", { name: /Email quotation / });
+  await expect(dialog.getByLabel("Subject")).toHaveValue(
+    /^Quotation .+ from Glen Zamba Construction$/,
+  );
+  await expect(dialog.getByLabel("Message")).toHaveValue(
+    /Please find attached quotation /,
+  );
+  // The default CC is pre-filled, and more addresses can be added.
+  await expect(dialog.locator(".cc-chip")).toHaveText(["boss@example.com"]);
+  await dialog.getByLabel("CC (optional)").fill("sales@example.com");
+  await dialog.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(
+    page.getByText("Demo only: recorded, but nothing was emailed."),
+  ).toBeVisible();
+  await expect(card).toContainText("cc boss@example.com, sales@example.com");
+  await expect(page.locator(".badge.emailed")).toHaveText("Emailed");
+  // Quotations are only sent: no reminders or payments.
+  await expect(page.getByRole("region", { name: "Reminders" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Payments" })).toHaveCount(0);
+  // And they stay editable after being emailed.
+  await expect(
+    page.getByRole("button", { name: "Edit quotation", exact: true }),
+  ).toBeVisible();
 });
 test("admins save a super business's own mailbox settings", async ({
   page,
@@ -1307,9 +1471,8 @@ test("admins save a super business's own mailbox settings", async ({
   await page.reload();
   await expect(card.getByLabel("Port")).toHaveValue("587");
 });
-test("admins schedule, send and cancel reminders; paying in full cancels the rest", async ({
-  page,
-}) => {
+/** Glen as a super business that can email (demo), with the invoice emailed once. */
+async function emailedSuperInvoice(page: Page, send = true) {
   page.on("dialog", (dialog) => void dialog.accept());
   await login(page);
   await page.goto("/admin");
@@ -1323,201 +1486,227 @@ test("admins schedule, send and cancel reminders; paying in full cancels the res
     .getByRole("button", { name: "Save business", exact: true })
     .click();
   await expect(page.getByText("Business profile saved.")).toBeVisible();
-
   await page.goto("/documents/glen-doc-0");
+  if (send) {
+    await page
+      .getByRole("region", { name: "Email" })
+      .getByRole("button", { name: "Send invoice" })
+      .click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Send", exact: true })
+      .click();
+    await expect(
+      page.getByText("Demo only: recorded, but nothing was emailed."),
+    ).toBeVisible();
+  }
+}
+test("reminders: after emailing, one at a time; edit, pause, resume, send now, cancel", async ({
+  page,
+}) => {
+  await emailedSuperInvoice(page, false);
   const panel = page.getByRole("region", { name: "Reminders" });
-  await expect(panel).toContainText("No reminders scheduled.");
-  await expect(panel).toContainText("12:00");
+  // Not emailed yet: no reminders.
+  await expect(panel).toHaveCount(0);
+  await page
+    .getByRole("region", { name: "Email" })
+    .getByRole("button", { name: "Send invoice" })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Send", exact: true })
+    .click();
+  await expect(panel).toContainText("No reminder set.");
+  await expect(panel).toContainText("08:00");
 
-  // Schedule one (defaults: customer email, reminder wording without amounts).
-  await panel.getByRole("button", { name: "Schedule reminder" }).click();
-  const dialog = page.getByRole("dialog", { name: /Schedule a reminder/ });
+  await panel.getByRole("button", { name: "Set reminder" }).click();
+  let dialog = page.getByRole("dialog", { name: /Set a reminder/ });
   await expect(dialog.getByLabel("To")).toHaveValue(
     "accounts0@glen-customer.example",
   );
   await expect(dialog.getByLabel("Subject")).toHaveValue(
     "Reminder: invoice GZ-INV-0001 from Glen Zamba Construction",
   );
-  await expect(dialog.getByLabel("Message")).toHaveValue(/friendly reminder/);
-  await dialog.getByLabel("Send on").fill("2099-12-31");
-  await dialog.getByRole("button", { name: "Schedule reminder" }).click();
+  await expect(dialog.getByLabel("Repeat").locator("option")).toHaveText([
+    "No repeat",
+    "Every 5 minutes (testing)",
+    "Every 3 working days",
+    "Every 5 working days",
+    "Every 7 working days",
+  ]);
+  // Starts 7 days from today by default (changeable).
+  const inAWeek = new Date(Date.now() + 2 * 3_600_000 + 7 * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  await expect(dialog.getByLabel("Start date")).toHaveValue(inAWeek);
+  await dialog.getByLabel("Start date").fill("2099-11-20"); // a Friday
+  await dialog.getByLabel("Repeat").selectOption("working_days:3");
+  await dialog.getByRole("button", { name: "Set reminder" }).click();
   await expect(
-    page.getByText(/Reminder scheduled for 31 Dec 2099 at 12:00/),
+    page.getByText("Reminder set for 20 Nov 2099 at 08:00."),
   ).toBeVisible();
-  await expect(panel.locator(".badge")).toHaveText("Scheduled");
+  const current = panel.getByLabel("Current reminder");
+  await expect(current).toContainText("Next: 20 Nov 2099 at 08:00");
+  await expect(current).toContainText(
+    "Repeats every 3 working days until paid",
+  );
+  await expect(current.locator(".badge")).toHaveText("Scheduled");
+  // One at a time.
+  await expect(panel.getByRole("button", { name: "Set reminder" })).toHaveCount(
+    0,
+  );
 
-  // Send now (the demo records it; nothing is emailed).
-  await panel
-    .getByRole("button", { name: /Send reminder of 31 Dec 2099 now/ })
-    .click();
+  // Edit it.
+  await current.getByRole("button", { name: "Edit" }).click();
+  dialog = page.getByRole("dialog", { name: /Edit the reminder/ });
+  await expect(dialog.getByLabel("Next reminder on")).toHaveValue("2099-11-20");
+  await expect(dialog.getByLabel("Repeat")).toHaveValue("working_days:3");
+  await dialog.getByLabel("Subject").fill("Please settle GZ-INV-0001");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(
+    page.getByText("Reminder updated: 20 Nov 2099 at 08:00."),
+  ).toBeVisible();
+  await expect(current).toContainText("Please settle GZ-INV-0001");
+
+  // Pause and resume (still ahead: same time).
+  await current.getByRole("button", { name: "Pause" }).click();
+  await expect(page.getByText("Reminder paused.")).toBeVisible();
+  await expect(current.locator(".badge")).toHaveText("Paused");
+  await expect(current.getByRole("button", { name: "Send now" })).toHaveCount(
+    0,
+  );
+  await current.getByRole("button", { name: "Resume" }).click();
+  await expect(
+    page.getByText("Reminder resumed: next on 20 Nov 2099 at 08:00."),
+  ).toBeVisible();
+  await expect(current.locator(".badge")).toHaveText("Scheduled");
+
+  // Send now: the next one follows, 3 working days later (Wednesday).
+  await current.getByRole("button", { name: "Send now" }).click();
   await expect(
     page.getByText("Demo only: recorded, but nothing was emailed."),
   ).toBeVisible();
-  await expect(panel.locator(".badge")).toHaveText("Sent");
+  await expect(current).toContainText("Next: 25 Nov 2099 at 08:00");
+  const earlier = panel.getByLabel("Earlier reminders");
+  await expect(earlier.locator(".badge")).toHaveText(["Sent"]);
   await expect(page.getByRole("region", { name: "Email" })).toContainText(
-    "Reminder: invoice GZ-INV-0001",
+    "Please settle GZ-INV-0001",
   );
+  await page.reload();
+  await expect(current).toContainText("Next: 25 Nov 2099 at 08:00");
 
-  // Two more: cancel one by hand, the other is cancelled by paying in full.
-  for (const day of ["2099-11-30", "2099-10-31"]) {
-    await panel.getByRole("button", { name: "Schedule reminder" }).click();
-    await dialog.getByLabel("Send on").fill(day);
-    await dialog.getByRole("button", { name: "Schedule reminder" }).click();
-    await expect(dialog).toHaveCount(0);
-  }
-  await panel
-    .getByRole("button", { name: /Cancel reminder of 30 Nov 2099/ })
-    .click();
+  // Cancel stops the repeat; a new one can then be set.
+  await current.getByRole("button", { name: "Cancel reminder" }).click();
   await expect(page.getByText("Reminder cancelled.")).toBeVisible();
-  await expect(panel).toContainText("Cancelled by an admin.");
+  await expect(panel).toContainText("No reminder set.");
+  await expect(earlier).toContainText("Cancelled by an admin.");
 
+  // Paying in full cancels a reminder, even a paused one.
+  await panel.getByRole("button", { name: "Set reminder" }).click();
+  dialog = page.getByRole("dialog", { name: /Set a reminder/ });
+  await dialog.getByLabel("Start date").fill("2099-12-01");
+  await dialog.getByRole("button", { name: "Set reminder" }).click();
+  await expect(dialog).toHaveCount(0);
+  await current.getByRole("button", { name: "Pause" }).click();
+  await expect(current.locator(".badge")).toHaveText("Paused");
   const payments = page.getByRole("region", { name: "Payments" });
   await payments.getByRole("button", { name: "Record payment" }).click();
   await payments.getByRole("button", { name: "Save payment" }).click();
   await expect(payments.locator(".badge")).toHaveText("Paid");
   await expect(panel).toContainText("Not sent: the invoice was paid.");
-  await expect(
-    panel.getByRole("button", { name: "Schedule reminder" }),
-  ).toHaveCount(0);
-  await page.reload();
-  await expect(panel.locator(".badge", { hasText: "Scheduled" })).toHaveCount(
+  await expect(panel.getByRole("button", { name: "Set reminder" })).toHaveCount(
     0,
   );
-});
-test("admins set automatic reminder rules; invoices show their plan and can pause it", async ({
-  page,
-}) => {
-  await login(page);
-  await page.goto("/admin");
-  await page.getByLabel("Super business: Glen Zamba Construction").check();
-  await expect(page.getByText("is now a super business.")).toBeVisible();
-  await page.goto("/businesses/glen/settings");
-  await page
-    .getByLabel("Send invoices from")
-    .fill("accounts@africonnectsolutions.co.za");
-  await page
-    .getByRole("button", { name: "Save business", exact: true })
-    .click();
-  await expect(page.getByText("Business profile saved.")).toBeVisible();
-
-  const card = page.getByRole("region", { name: "Automatic reminders" });
-  await expect(card).toContainText("Off.");
-  await expect(card.getByLabel("On the due date")).toBeChecked();
-  await expect(card.getByLabel("7 days after the due date")).toBeChecked();
-  await expect(card.getByLabel("14 days after the due date")).toBeChecked();
-  await card.getByLabel("Send reminders automatically").check();
-  await card.getByLabel("14 days after the due date").uncheck();
-  await card.getByLabel("30 days after the due date").check();
-  await card.getByRole("button", { name: "Save automatic reminders" }).click();
-  await expect(page.getByText("Automatic reminders saved.")).toBeVisible();
   await page.reload();
-  await expect(card).toContainText(
-    "On: on the due date, 7 days after the due date, 30 days after the due date.",
-  );
-
-  // The invoice shows its plan from the due date.
-  await page.goto("/documents/glen-doc-0");
-  await page
-    .getByRole("region", { name: "Payments" })
-    .getByLabel("Due date")
-    .fill("2099-01-10");
-  await page.getByRole("button", { name: "Save due date" }).click();
-  await expect(page.getByText("Due date updated.")).toBeVisible();
-  const panel = page.getByRole("region", { name: "Reminders" });
-  const plan = panel.locator(".auto-plan");
-  await expect(plan.locator("li")).toHaveCount(3);
-  await expect(plan.locator("li").nth(0)).toContainText("10 Jan 2099");
-  await expect(plan.locator("li").nth(1)).toContainText("17 Jan 2099");
-  await expect(plan.locator("li").nth(2)).toContainText("09 Feb 2099");
-  await expect(plan.locator(".badge").first()).toHaveText("Upcoming");
-
-  await plan.getByRole("button", { name: "Pause" }).click();
-  await expect(
-    page.getByText("Automatic reminders paused for this invoice."),
-  ).toBeVisible();
-  await expect(plan).toContainText("paused for this invoice");
-  await expect(plan.locator(".badge").first()).toHaveText("Paused");
-  await plan.getByRole("button", { name: "Resume" }).click();
-  await expect(plan.locator(".badge").first()).toHaveText("Upcoming");
-
-  // A customer without an email address is flagged.
-  await page.goto("/businesses/glen/customers");
-  await page
-    .getByRole("button", { name: "Edit Mahlangu Property Group" })
-    .click();
-  await page.getByLabel("Email", { exact: true }).fill("");
-  await page.getByRole("button", { name: "Save customer" }).click();
-  await expect(page.getByText("Customer saved.")).toBeVisible();
-  await page.goto("/documents/glen-doc-0");
-  await expect(plan).toContainText(
-    "Not sending: Mahlangu Property Group has no email address.",
-  );
+  await expect(panel).toContainText("No reminder set.");
 });
-test("repeating reminders schedule their next one; cancelling stops the repeat", async ({
+test("payments update the invoice: listed with the balance, renumbered -1 when sent, then -2", async ({
   page,
 }) => {
-  page.on("dialog", (dialog) => void dialog.accept());
-  await login(page);
-  await page.goto("/admin");
-  await page.getByLabel("Super business: Glen Zamba Construction").check();
-  await expect(page.getByText("is now a super business.")).toBeVisible();
-  await page.goto("/businesses/glen/settings");
-  await page
-    .getByLabel("Send invoices from")
-    .fill("accounts@africonnectsolutions.co.za");
-  await page
-    .getByRole("button", { name: "Save business", exact: true })
-    .click();
-  await expect(page.getByText("Business profile saved.")).toBeVisible();
-
-  await page.goto("/documents/glen-doc-0");
-  const panel = page.getByRole("region", { name: "Reminders" });
-  await panel.getByRole("button", { name: "Schedule reminder" }).click();
-  const dialog = page.getByRole("dialog", { name: /Schedule a reminder/ });
-  await dialog.getByLabel("Send on").fill("2099-11-20"); // a Friday
-  await expect(dialog.getByLabel("Repeat")).toHaveValue("none");
-  await dialog.getByLabel("Repeat").selectOption("working_days");
-  await expect(dialog.getByLabel("Every (working days)")).toHaveValue("3");
-  const until = dialog.getByLabel("Until (optional)");
-  await until.fill("2099-11-01");
-  // The browser refuses an end date before the first reminder.
-  expect(
-    await until.evaluate((el) => (el as HTMLInputElement).validity.valid),
-  ).toBe(false);
-  await dialog.getByLabel("Until (optional)").fill("2099-12-31");
-  await dialog.getByRole("button", { name: "Schedule reminder" }).click();
-  await expect(
-    page.getByText(
-      /Reminder scheduled for 20 Nov 2099 at 12:00, repeats every 3 working days until 2099-12-31/,
-    ),
-  ).toBeVisible();
-  await expect(panel).toContainText(
-    "Repeats every 3 working days until 31 Dec 2099",
+  await emailedSuperInvoice(page);
+  const payments = page.getByRole("region", { name: "Payments" });
+  const pay = async (amount: string) => {
+    await payments.getByRole("button", { name: "Record payment" }).click();
+    await payments.getByLabel("Amount (R)").fill(amount);
+    await payments.getByRole("button", { name: "Save payment" }).click();
+    await expect(payments.locator(".badge")).toHaveText("Partially paid");
+  };
+  await pay("1000");
+  // Pending: the next email sends it as -1; the official number is unchanged.
+  await expect(page.getByRole("note")).toContainText(
+    "The next email or reminder sends the updated invoice as GZ-INV-0001-1",
   );
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "GZ-INV-0001",
+  );
+  const paper = page.locator(".document-paper:visible");
+  await expect(paper).toContainText("PAYMENTS RECEIVED");
+  await expect(paper).toContainText("Amount paid");
+  await expect(paper).toContainText("Balance due");
+  await expect(paper).toContainText("GZ-INV-0001-1");
+  // Payments still refer to the original number.
+  await expect(paper).toContainText("Payment reference: GZ-INV-0001");
+  await paper.screenshot({ path: "test-results/updated-invoice.png" });
 
-  // Sending it schedules the next one: Friday + 3 working days → Wednesday.
+  // Emailed: it now carries -1, here and in the list.
+  const email = page.getByRole("region", { name: "Email" });
+  await email.getByRole("button", { name: "Send invoice" }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Email invoice GZ-INV-0001-1",
+  });
+  await expect(dialog.getByLabel("Subject")).toHaveValue(
+    "Invoice GZ-INV-0001-1 from Glen Zamba Construction",
+  );
+  await dialog.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(email.locator("li").first()).toContainText("GZ-INV-0001-1");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "GZ-INV-0001-1",
+  );
+  await expect(page.getByRole("note")).toContainText(
+    "Updated invoice GZ-INV-0001-1 (original GZ-INV-0001)",
+  );
+  await page.goto("/businesses/glen");
+  await expect(
+    page.getByRole("link", { name: "Open GZ-INV-0001-1" }),
+  ).toBeVisible();
+
+  // The next payment starts -2, which a reminder sends.
+  await page.goto("/documents/glen-doc-0");
+  await pay("500");
+  await expect(page.getByRole("note")).toContainText("as GZ-INV-0001-2");
+  const panel = page.getByRole("region", { name: "Reminders" });
+  await panel.getByRole("button", { name: "Set reminder" }).click();
+  const set = page.getByRole("dialog", { name: /Set a reminder/ });
+  await expect(set.getByLabel("Subject")).toHaveValue(
+    "Reminder: invoice GZ-INV-0001-2 from Glen Zamba Construction",
+  );
+  await set.getByLabel("Start date").fill("2099-11-20");
+  await set.getByRole("button", { name: "Set reminder" }).click();
+  await expect(set).toHaveCount(0);
   await panel
-    .getByRole("button", { name: /Send reminder of 20 Nov 2099 now/ })
+    .getByLabel("Current reminder")
+    .getByRole("button", { name: "Send now" })
     .click();
   await expect(
     page.getByText("Demo only: recorded, but nothing was emailed."),
   ).toBeVisible();
-  await expect(panel).toContainText("25 Nov 2099");
-  await expect(panel.locator(".badge", { hasText: "Scheduled" })).toHaveCount(
-    1,
+  await expect(email.locator("li").first()).toContainText(
+    "Reminder: invoice GZ-INV-0001-2",
   );
-  await expect(panel.locator(".badge", { hasText: "Sent" })).toHaveCount(1);
-  await page.reload();
-  await expect(panel).toContainText("25 Nov 2099");
-
-  // Cancelling the next one stops the repeat.
-  await panel
-    .getByRole("button", { name: /Cancel reminder of 25 Nov 2099/ })
-    .click();
-  await expect(page.getByText("Reminder cancelled.")).toBeVisible();
-  await expect(panel.locator(".badge", { hasText: "Scheduled" })).toHaveCount(
-    0,
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "GZ-INV-0001-2",
   );
+  // Still one document in the list.
+  await page.goto("/businesses/glen");
+  await expect(
+    page
+      .getByRole("link", { name: /^Open GZ-INV-0001(-\d+)?$/ })
+      .filter({ visible: true }),
+  ).toHaveText([""]);
+  await expect(
+    page.getByRole("link", { name: "Open GZ-INV-0001-2" }),
+  ).toBeVisible();
 });
 test("super businesses copy catalogue descriptions onto quote and invoice lines", async ({
   page,
@@ -1568,8 +1757,7 @@ test("a draft can choose its number; the next continues from it", async ({
   const number = page
     .getByLabel("Quotation number", { exact: true })
     .filter({ visible: true });
-  await expect(number).toHaveValue("");
-  await expect(number).toHaveAttribute("placeholder", "GZ-QUO-0002");
+  await expect(number).toHaveValue("GZ-QUO-0002");
   await number.fill("GZ-QUO-0015");
   await page.getByRole("button", { name: "Preview", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("GZ-QUO-0015");
@@ -1588,13 +1776,22 @@ test("a draft can choose its number; the next continues from it", async ({
   await page.getByRole("button", { name: "Add custom line" }).click();
   await page.getByLabel("Line 1 name").fill("More consulting");
   await page.getByLabel("Unit price (R)").fill("100");
-  await expect(number).toHaveAttribute("placeholder", "GZ-QUO-0016");
+  await expect(number).toHaveValue("GZ-QUO-0016");
+  // A number already used: a dialog says so and puts the next one back.
+  await number.fill("GZ-QUO-0015");
+  await number.blur();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(
+    "GZ-QUO-0015 is already used by another quotation of Glen Zamba Construction. Use GZ-QUO-0016, the next number.",
+  );
+  await dialog.getByRole("button", { name: "OK", exact: true }).click();
+  await expect(number).toHaveValue("GZ-QUO-0016");
+  // Also when saving straight away.
   await number.fill("GZ-QUO-0015");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
-  await expect(page.locator(".form-error:visible")).toContainText(
-    "GZ-QUO-0015 is already used",
-  );
-  await number.fill("");
+  await expect(dialog).toContainText("GZ-QUO-0015 is already used");
+  await dialog.getByRole("button", { name: "OK", exact: true }).click();
+  await expect(number).toHaveValue("GZ-QUO-0016");
   await page
     .getByRole("button", { name: "Issue quotation", exact: true })
     .click();

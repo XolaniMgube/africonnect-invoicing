@@ -12,6 +12,7 @@ import {
 import type { BusinessDocument } from "@/domain/types";
 import { calculate, dateLabel, money } from "@/domain/documents";
 import { splitDescription } from "./layout";
+import { closingSections } from "@/domain/templates";
 
 /** The same bundled files the on-screen preview uses (public/fonts). */
 let fontsRegistered = false;
@@ -172,7 +173,9 @@ const s = StyleSheet.create({
   },
   paymentTitle: { fontSize: 10.5, fontWeight: 600, marginBottom: 3 },
   strong: { fontWeight: 600 },
+  closingRow: { flexDirection: "row", gap: 20, alignItems: "flex-start" },
   notes: { marginTop: 12, fontSize: 8, color: MUTED },
+  notesTitle: { fontSize: 8.5, fontWeight: 600, color: INK, marginBottom: 2 },
   // Contact lines: one Text each, like the signature (see `contactLines`).
   contactLine: {
     position: "absolute",
@@ -335,6 +338,7 @@ export function ExecutivePage({ doc }: { doc: BusinessDocument }) {
   const hasBank =
     invoice && [issuer.bank, issuer.accountNumber].some((v) => v.trim());
   const breakdown = doc.discountAmount > 0 || doc.taxRate > 0;
+  const { statement } = doc;
   return (
     <Page size="A4" style={s.page} wrap>
       <Chrome doc={doc} word={word} />
@@ -385,6 +389,12 @@ export function ExecutivePage({ doc }: { doc: BusinessDocument }) {
         <View style={{ width: "38%" }}>
           <Text style={s.detailLabel}>{word} Date</Text>
           <Text style={s.detailValue}>{dateLabel(doc.date)}</Text>
+          {doc.kind === "invoice" && (
+            <>
+              <Text style={s.detailLabel}>Due Date</Text>
+              <Text style={s.detailValue}>{dateLabel(doc.endDate)}</Text>
+            </>
+          )}
           <Text style={s.detailLabel}>{word} No</Text>
           <Text style={s.detailValue}>{doc.number || "Assigned on issue"}</Text>
           {doc.sourceQuotationNumber && (
@@ -457,42 +467,77 @@ export function ExecutivePage({ doc }: { doc: BusinessDocument }) {
             <Text>Total</Text>
             <Text>{money(totals.total)}</Text>
           </View>
+          {statement && (
+            <>
+              <View style={{ ...s.breakdown, marginTop: 8 }}>
+                <Text style={s.strong}>Payments received</Text>
+              </View>
+              {statement.payments.map((p, i) => (
+                <View key={i} style={s.breakdown}>
+                  <Text>Paid {dateLabel(p.paidOn)}</Text>
+                  <Text>-{money(p.amount)}</Text>
+                </View>
+              ))}
+              <View style={s.breakdown}>
+                <Text>Amount paid</Text>
+                <Text>{money(statement.paid)}</Text>
+              </View>
+              <View style={{ ...s.pill, backgroundColor: main }}>
+                <Text>Balance due</Text>
+                <Text>{money(statement.balance)}</Text>
+              </View>
+            </>
+          )}
         </View>
       </View>
-      {hasBank && (
-        <View style={{ ...s.payment, backgroundColor: main }} wrap={false}>
-          <Text style={s.paymentTitle}>PAYMENT DETAILS</Text>
-          {issuer.bank && (
+      {/* Payment card, with the terms and notes beside it. */}
+      <View style={s.closingRow}>
+        {hasBank && (
+          <View style={{ ...s.payment, backgroundColor: main }} wrap={false}>
+            <Text style={s.paymentTitle}>PAYMENT DETAILS</Text>
+            {issuer.bank && (
+              <Text>
+                Bank Name: <Text style={s.strong}>{issuer.bank}</Text>
+              </Text>
+            )}
+            {issuer.accountNumber && (
+              <Text>
+                Account No: <Text style={s.strong}>{issuer.accountNumber}</Text>
+              </Text>
+            )}
+            {issuer.accountName && (
+              <Text>
+                Account Holder:{" "}
+                <Text style={s.strong}>{issuer.accountName}</Text>
+              </Text>
+            )}
+            {issuer.branch && (
+              <Text>
+                Branch Code: <Text style={s.strong}>{issuer.branch}</Text>
+              </Text>
+            )}
             <Text>
-              Bank Name: <Text style={s.strong}>{issuer.bank}</Text>
+              Reference:{" "}
+              <Text style={s.strong}>
+                {doc.originalNumber ?? (doc.number || "Draft")}
+              </Text>
             </Text>
-          )}
-          {issuer.accountNumber && (
-            <Text>
-              Account No: <Text style={s.strong}>{issuer.accountNumber}</Text>
-            </Text>
-          )}
-          {issuer.accountName && (
-            <Text>
-              Account Holder: <Text style={s.strong}>{issuer.accountName}</Text>
-            </Text>
-          )}
-          {issuer.branch && (
-            <Text>
-              Branch Code: <Text style={s.strong}>{issuer.branch}</Text>
-            </Text>
-          )}
-          <Text>
-            Reference: <Text style={s.strong}>{doc.number || "Draft"}</Text>
-          </Text>
-        </View>
-      )}
-      {/* Executive omits the terms line (e.g. “Payment within 30 days.”). */}
-      {doc.notes && (
-        <View style={s.notes}>
-          <Text>{doc.notes}</Text>
-        </View>
-      )}
+          </View>
+        )}
+        {closingSections(doc).length > 0 && (
+          <View style={[s.notes, { flex: 1, marginTop: hasBank ? 16 : 12 }]}>
+            {closingSections(doc).map((section) => (
+              <View key={section.id} style={{ marginBottom: 8 }}>
+                {/* Keeps the heading with at least a line of its text. */}
+                <Text style={s.notesTitle} minPresenceAhead={16}>
+                  {section.title}
+                </Text>
+                <Text>{section.text}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+      </View>
     </Page>
   );
 }

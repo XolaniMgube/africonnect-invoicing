@@ -31,12 +31,12 @@ import {
   hasVisibleUnsavedChanges,
 } from "@/components/unsaved";
 import { LOGO_MAX_BYTES } from "@/data/errors";
+import { parseRecipients } from "../../supabase/functions/_shared/invoice-email";
 import { validateBusiness } from "@/domain/businesses";
 import type { Business } from "@/domain/types";
 import { DESIGN_DEFAULTS } from "@/domain/templates";
 import { TemplateFields } from "./template-picker";
 import { MailSettingsCard } from "./mail-settings";
-import { AutoRemindersCard } from "./auto-reminders";
 import { CreateDocument, DocumentList } from "./document-list";
 export const newBusiness = (): Business => ({
   id: crypto.randomUUID(),
@@ -57,13 +57,14 @@ export const newBusiness = (): Business => ({
   archived: false,
   isSuper: false,
   emailFrom: "",
-  autoReminders: false,
-  reminderOffsets: [0, 7, 14],
+  defaultCc: [],
   taxRate: 0,
   invoicePrefix: "INV",
   quotationPrefix: "QUO",
   paymentDays: 30,
   validityDays: 14,
+  paymentTerms: "",
+  quotationTerms: "",
   notes: "",
 });
 /** "Add business" button and dialog; after saving, opens the new workspace. */
@@ -322,7 +323,13 @@ export function BusinessForm({
       onSubmit={async (e) => {
         e.preventDefault();
         if (saving) return;
-        const problems = validateBusiness({ ...form, name: form.name.trim() });
+        // The two Default CC boxes may hold blanks while editing.
+        const defaultCc = parseRecipients(form.defaultCc.join(","));
+        const problems = validateBusiness({
+          ...form,
+          name: form.name.trim(),
+          defaultCc,
+        });
         setErrors(problems);
         if (problems.length) return;
         setSaving(true);
@@ -330,18 +337,14 @@ export function BusinessForm({
           {
             ...form,
             name: form.name.trim(),
+            defaultCc,
             // Archive status is managed from the business list, never by this form.
             archived:
               db?.businesses.find((b) => b.id === form.id)?.archived ?? false,
-            // Likewise super-business status and automatic reminders, which
-            // only Admins change (elsewhere).
+            // Likewise super-business status, which only Admins change
+            // (on the Users & access page).
             isSuper:
               db?.businesses.find((b) => b.id === form.id)?.isSuper ?? false,
-            autoReminders:
-              db?.businesses.find((b) => b.id === form.id)?.autoReminders ??
-              false,
-            reminderOffsets: db?.businesses.find((b) => b.id === form.id)
-              ?.reminderOffsets ?? [0, 7, 14],
           },
           initial ? "Business profile saved." : "Client business added.",
         );
@@ -448,21 +451,45 @@ export function BusinessForm({
               />
             </Field>
           )}
-          {form.isSuper && (
-            <Field
-              label="Payment period (days)"
-              hint="Sets each new invoice’s due date, used for Overdue and reminders. Not printed."
-            >
-              <input
-                type="number"
-                required
-                min="0"
-                max="365"
-                value={form.paymentDays}
-                onChange={(e) => update("paymentDays", Number(e.target.value))}
-              />
-            </Field>
-          )}
+          {form.isSuper &&
+            [0, 1].map((slot) => (
+              <Field
+                key={slot}
+                label={`Default CC ${slot + 1} (optional)`}
+                hint={
+                  slot === 0
+                    ? "Copied on every emailed invoice and reminder. It can be removed when sending."
+                    : undefined
+                }
+              >
+                <input
+                  type="email"
+                  value={form.defaultCc[slot] ?? ""}
+                  onChange={(e) =>
+                    setForm((f) => {
+                      const cc = [f.defaultCc[0] ?? "", f.defaultCc[1] ?? ""];
+                      cc[slot] = e.target.value.trim();
+                      // Trailing blanks dropped, so clearing a box isn't a change.
+                      while (cc.length && !cc[cc.length - 1]) cc.pop();
+                      return { ...f, defaultCc: cc };
+                    })
+                  }
+                />
+              </Field>
+            ))}
+          <Field
+            label="Payment period (days)"
+            hint="Sets each new invoice’s due date (printed on the invoice, and changeable on it)."
+          >
+            <input
+              type="number"
+              required
+              min="0"
+              max="365"
+              value={form.paymentDays}
+              onChange={(e) => update("paymentDays", Number(e.target.value))}
+            />
+          </Field>
           <Field
             label="Default VAT rate (%)"
             hint="Set to 0 for a business that does not charge VAT."
@@ -478,7 +505,34 @@ export function BusinessForm({
             />
           </Field>
         </div>
-        <Field label="Default document notes">
+        <div className="form-grid">
+          <Field
+            label="Default payment terms"
+            hint="Pre-filled on new invoices, e.g. “Payment within 30 days.” Leave empty for none."
+          >
+            <textarea
+              rows={3}
+              maxLength={1000}
+              value={form.paymentTerms}
+              onChange={(e) => update("paymentTerms", e.target.value)}
+            />
+          </Field>
+          <Field
+            label="Default quotation terms"
+            hint="Pre-filled on new quotations, e.g. “Quotation valid for 14 days.” Leave empty for none."
+          >
+            <textarea
+              rows={3}
+              maxLength={1000}
+              value={form.quotationTerms}
+              onChange={(e) => update("quotationTerms", e.target.value)}
+            />
+          </Field>
+        </div>
+        <Field
+          label="Default document notes"
+          hint="Pre-filled on new invoices and quotations. Leave empty for none."
+        >
           <textarea
             rows={3}
             value={form.notes}
@@ -597,7 +651,6 @@ export function BusinessSettings() {
         <BusinessForm key={`${b.id}-${b.archived}`} initial={b} />
       </div>
       <MailSettingsCard key={`mail-${b.id}`} business={b} />
-      <AutoRemindersCard key={`auto-${b.id}`} business={b} />
     </>
   );
 }
