@@ -3,6 +3,9 @@ import { useState } from "react";
 import { BellRing, Pause, Pencil, Play, Send, X } from "lucide-react";
 import { useData } from "@/components/provider";
 import { Badge, Button, Field, Modal } from "@/components/ui";
+import { Select } from "@/components/select";
+import { FormSection } from "@/components/form-layout";
+import { DatePicker } from "@/components/date-picker";
 import { dateLabel } from "@/domain/documents";
 import {
   REMINDER_LABELS,
@@ -359,7 +362,7 @@ export function RemindersPanel({ doc }: { doc: BusinessDocument }) {
             : `Set a reminder for ${doc.number}`
         }
         description={`Sent at ${SEND_TIME} on the start date from ${business.name} <${business.emailFrom}>, with the invoice as it is then (payments and balance due).`}
-        wide
+        medium
       >
         {form && (
           <form
@@ -368,64 +371,74 @@ export function RemindersPanel({ doc }: { doc: BusinessDocument }) {
               void save();
             }}
           >
-            <div className="form-grid">
-              <Field
-                label={form.id ? "Next reminder on" : "Start date"}
-                hint={`Sent at ${SEND_TIME}. New reminders start ${DEFAULT_START_DAYS} days from today; change it if you like. If ${SEND_TIME} has passed today, it goes within 5 minutes.`}
-              >
+            <FormSection title="Schedule">
+              <div className="form-cols">
+                <Field
+                  size="md"
+                  label={form.id ? "Next reminder on" : "Start date"}
+                  hint={`Sent at ${SEND_TIME}. New reminders start ${DEFAULT_START_DAYS} days from today; change it if you like. If ${SEND_TIME} has passed today, it goes within 5 minutes.`}
+                >
+                  <DatePicker
+                    min={today}
+                    value={form.startDate}
+                    onChange={(startDate) => setForm({ ...form, startDate })}
+                  />
+                </Field>
+                <Field
+                  label="Repeat"
+                  size="md"
+                  hint="Working days skip weekends and South African public holidays."
+                >
+                  <Select
+                    value={form.repeat}
+                    onChange={(repeat) => setForm({ ...form, repeat })}
+                    options={choices}
+                  />
+                </Field>
+              </div>
+            </FormSection>
+            <FormSection title="Recipients">
+              <div className="form-cols">
+                <Field
+                  label="To"
+                  size="md"
+                  hint="Separate several addresses with commas."
+                >
+                  <input
+                    value={form.to}
+                    onChange={(e) => setForm({ ...form, to: e.target.value })}
+                  />
+                </Field>
+                <CcField
+                  value={form.cc}
+                  onChange={(cc) => setForm({ ...form, cc })}
+                />
+              </div>
+            </FormSection>
+            <FormSection title="Message">
+              <Field label="Subject">
                 <input
-                  type="date"
-                  min={today}
-                  value={form.startDate}
+                  maxLength={200}
+                  value={form.subject}
                   onChange={(e) =>
-                    setForm({ ...form, startDate: e.target.value })
+                    setForm({ ...form, subject: e.target.value })
                   }
                 />
               </Field>
               <Field
-                label="Repeat"
-                hint="Working days skip weekends and South African public holidays."
+                label="Message"
+                hint="The balance due and due date on the sending day are added below your message. If payments were recorded, the updated invoice number replaces the original."
               >
-                <select
-                  value={form.repeat}
-                  onChange={(e) => setForm({ ...form, repeat: e.target.value })}
-                >
-                  {choices.map((c) => (
-                    <option key={c.value} value={c.value}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="To" hint="Separate several addresses with commas.">
-                <input
-                  value={form.to}
-                  onChange={(e) => setForm({ ...form, to: e.target.value })}
+                <textarea
+                  rows={8}
+                  maxLength={5000}
+                  value={form.message}
+                  onChange={(e) =>
+                    setForm({ ...form, message: e.target.value })
+                  }
                 />
               </Field>
-              <CcField
-                value={form.cc}
-                onChange={(cc) => setForm({ ...form, cc })}
-              />
-            </div>
-            <Field label="Subject">
-              <input
-                maxLength={200}
-                value={form.subject}
-                onChange={(e) => setForm({ ...form, subject: e.target.value })}
-              />
-            </Field>
-            <Field
-              label="Message"
-              hint="The balance due and due date on the sending day are added below your message. If payments were recorded, the updated invoice number replaces the original."
-            >
-              <textarea
-                rows={8}
-                maxLength={5000}
-                value={form.message}
-                onChange={(e) => setForm({ ...form, message: e.target.value })}
-              />
-            </Field>
+            </FormSection>
             {backend === "local" && (
               <p className="email-note">
                 Browser-only demo: reminders are recorded but never emailed.

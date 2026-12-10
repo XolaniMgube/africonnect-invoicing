@@ -52,6 +52,7 @@ export function CcField({
   return (
     <Field
       label="CC (optional)"
+      size="md"
       hint="The business’s default CC addresses are added; remove any you don’t want for this email."
     >
       <div className="cc-field">

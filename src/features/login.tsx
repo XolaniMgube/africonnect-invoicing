@@ -31,7 +31,9 @@ export function Login() {
   return (
     <main className="login-page">
       <section className="login-story">
-        <Brand />
+        <div className="login-brand">
+          <Brand />
+        </div>
         <div className="login-story-content">
           <span className="eyebrow light">AFRICONNECT EMPLOYEE WORKSPACE</span>
           <h1>

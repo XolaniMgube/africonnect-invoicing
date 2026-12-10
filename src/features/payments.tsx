@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { Ban, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useData } from "@/components/provider";
 import { Badge, Button, Field, Modal } from "@/components/ui";
+import { Select } from "@/components/select";
+import { DatePicker } from "@/components/date-picker";
 import { dateLabel, money, today } from "@/domain/documents";
 import {
   PAYMENT_METHODS,
@@ -149,12 +151,11 @@ export function PaymentsPanel({ doc }: { doc: BusinessDocument }) {
               label="Due date"
               hint="Used for Overdue and reminders. The invoice keeps the due date it was issued with."
             >
-              <input
-                type="date"
+              <DatePicker
                 min={doc.date}
                 value={due || dueDate}
                 disabled={locked}
-                onChange={(e) => setDue(e.target.value)}
+                onChange={setDue}
               />
             </Field>
             {due && due !== dueDate && (
@@ -240,30 +241,24 @@ export function PaymentsPanel({ doc }: { doc: BusinessDocument }) {
                 />
               </Field>
               <Field label="Date received">
-                <input
-                  type="date"
+                <DatePicker
                   required
                   max={today()}
                   value={form.paidOn}
-                  onChange={(e) => setForm({ ...form, paidOn: e.target.value })}
+                  onChange={(paidOn) => setForm({ ...form, paidOn })}
                 />
               </Field>
               <Field label="Method">
-                <select
+                <Select
                   value={form.method}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      method: e.target.value as PaymentMethod,
-                    })
+                  onChange={(method) =>
+                    setForm({ ...form, method: method as PaymentMethod })
                   }
-                >
-                  {PAYMENT_METHODS.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
+                  options={PAYMENT_METHODS.map((m) => ({
+                    value: m.id,
+                    label: m.label,
+                  }))}
+                />
               </Field>
               <Field label="Reference (optional)">
                 <input

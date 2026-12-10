@@ -52,6 +52,7 @@ import type {
   LineItem,
 } from "@/domain/types";
 import { CustomerPicker } from "./customer-picker";
+import { DatePicker } from "@/components/date-picker";
 import { DocumentPreview } from "./document-preview";
 import { PaymentsPanel, StatusBadge } from "./payments";
 import { EmailPanel } from "./email";
@@ -63,6 +64,7 @@ import {
   versionsOf,
 } from "@/domain/receivables";
 import { LineAmounts } from "./line-amounts";
+import { DeleteDocument } from "./document-list";
 import { RecordForm, blankCustomer } from "./records";
 export function NewDocument() {
   const { businessId } = useParams<{ businessId: string }>();
@@ -122,9 +124,16 @@ function Editor({
   initial?: BusinessDocument;
   kind: BusinessDocument["kind"];
 }) {
-  const { db, saveDocument, convertQuotation, markDownloaded, notify } =
-    useData();
+  const {
+    db,
+    employee,
+    saveDocument,
+    convertQuotation,
+    markDownloaded,
+    notify,
+  } = useData();
   const router = useRouter();
+  const [removing, setRemoving] = useState(false);
   const [doc, setDoc] = useState<BusinessDocument>(() =>
     initial ? clone(initial) : blankDocument(business, kind),
   );
@@ -320,13 +329,6 @@ function Editor({
       <PageHeading
         eyebrow={kind.toUpperCase()}
         title={officialNumber || `Draft ${kind}`}
-        description={
-          editing
-            ? `Editing. Saving changes makes it ${editNumber}.`
-            : issued
-              ? `Issued by ${doc.snapshot.issuer.name}.`
-              : "Draft only. An official number is assigned when you issue it."
-        }
       >
         <StatusBadge db={db} doc={doc} />
         <Button variant="secondary" onClick={() => setPreview(true)}>
@@ -341,7 +343,24 @@ function Editor({
           <Download size={17} />
           {pdfBusy ? "Preparing PDF…" : "Download PDF"}
         </Button>
+        {employee?.role === "admin" &&
+          db?.documents.some((d) => d.id === doc.id) && (
+            <button
+              className="icon-btn"
+              aria-label={`Delete ${officialNumber || `draft ${kind}`}`}
+              onClick={() => setRemoving(true)}
+            >
+              <Trash2 size={18} />
+            </button>
+          )}
       </PageHeading>
+      <DeleteDocument
+        doc={
+          removing ? (db?.documents.find((d) => d.id === doc.id) ?? null) : null
+        }
+        onClose={() => setRemoving(false)}
+        onDeleted={() => router.replace(`/businesses/${business.id}`)}
+      />
       {readOnly && !current.statement && current.number !== doc.number && (
         <div className="info-note" role="note">
           <FileText size={20} />
@@ -563,14 +582,13 @@ function Editor({
                         kind === "invoice" ? "Invoice date" : "Quotation date"
                       }
                     >
-                      <input
-                        type="date"
+                      <DatePicker
                         required
                         value={doc.date}
-                        onChange={(e) =>
+                        onChange={(date) =>
                           set({
-                            date: e.target.value,
-                            endDate: endDateFor(e.target.value, business, kind),
+                            date,
+                            endDate: endDateFor(date, business, kind),
                           })
                         }
                       />
@@ -584,12 +602,11 @@ function Editor({
                             : "Printed on the invoice."
                         }
                       >
-                        <input
-                          type="date"
+                        <DatePicker
                           required
                           min={doc.date}
                           value={doc.endDate}
-                          onChange={(e) => set({ endDate: e.target.value })}
+                          onChange={(endDate) => set({ endDate })}
                         />
                       </Field>
                     )}
@@ -965,7 +982,7 @@ function Editor({
         }}
         title="Add a customer"
         description={`Saved to ${business.name}'s customers and selected for this document.`}
-        wide
+        medium
       >
         {newCustomer && (
           <RecordForm

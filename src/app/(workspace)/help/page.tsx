@@ -8,7 +8,6 @@ export default function Page() {
       <PageHeading
         eyebrow="A LITTLE GUIDANCE"
         title="Good documents start here"
-        description="A simple workflow for the businesses Africonnect supports."
       />
       <div className="help-grid">
         {[

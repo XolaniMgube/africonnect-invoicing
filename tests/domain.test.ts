@@ -20,6 +20,8 @@ import {
   loadDatabase,
   parseDatabase,
   persistDatabase,
+  removeBusiness,
+  removeDocument,
   removeRecord,
   setAccess,
   setRole,
@@ -1242,7 +1244,7 @@ test("invalid dates, prices, quantities, tax and missing issuer details are reje
   doc.taxRate = 101;
   doc.date = "2026-02-30";
   doc.endDate = "2026-01-01";
-  doc.snapshot.issuer.address = "";
+  doc.snapshot.issuer.name = "";
   doc.customerId = "";
   assert.ok(validateDocument(doc).length >= 6);
   const noVat = clone(db.documents.find((d) => d.businessId === "green")!);
@@ -1308,6 +1310,8 @@ test("business profiles allow optional VAT numbers and require distinct, valid p
   const db = createFixtures();
   const green = db.businesses.find((b) => b.id === "green")!;
   assert.deepEqual(validateBusiness(green), []);
+  // Contact email and address are optional.
+  assert.deepEqual(validateBusiness({ ...green, email: "", address: "" }), []);
   for (const vat of ["", "   ", "DEMO-VAT-123"]) {
     const business = { ...green, taxRate: 15, vat };
     assert.deepEqual(validateBusiness(business), []);
@@ -1664,4 +1668,39 @@ test("default CC: at most two valid addresses; older records have none", () => {
   const row = businessToRow(business) as Record<string, unknown>;
   delete row.default_cc;
   assert.deepEqual(rowToBusiness(row as never).defaultCc, []);
+});
+
+test("admins delete a document with its records, or a whole business", () => {
+  const db = createFixtures();
+  const quote = db.documents.find(
+    (d) => d.kind === "quotation" && d.status === "issued",
+  )!;
+  const { db: converted, invoiceId } = convertQuotation(db, quote.id);
+  const invoice = converted.documents.find((d) => d.id === invoiceId)!;
+  assert.equal(invoice.sourceQuotationId, quote.id);
+  const withoutQuote = removeDocument(converted, quote.id);
+  assert.ok(!withoutQuote.documents.some((d) => d.id === quote.id));
+  // The converted invoice stays and only loses the link.
+  const kept = withoutQuote.documents.find((d) => d.id === invoice.id)!;
+  assert.equal(kept.sourceQuotationId, undefined);
+  assert.doesNotThrow(() => parseDatabase(JSON.stringify(withoutQuote)));
+  assert.throws(() => removeDocument(db, "missing"), /no longer exists/);
+  const archived = upsertBusiness(db, {
+    ...db.businesses.find((b) => b.id === quote.businessId)!,
+    archived: true,
+  });
+  assert.throws(() => removeDocument(archived, quote.id), /Restore/);
+
+  const id = quote.businessId;
+  const gone = removeBusiness(db, id);
+  assert.ok(!gone.businesses.some((b) => b.id === id));
+  for (const rows of [gone.customers, gone.items, gone.documents])
+    assert.ok(!rows.some((r) => r.businessId === id));
+  // Other businesses are untouched.
+  assert.equal(
+    gone.documents.length,
+    db.documents.filter((d) => d.businessId !== id).length,
+  );
+  assert.doesNotThrow(() => parseDatabase(JSON.stringify(gone)));
+  assert.throws(() => removeBusiness(gone, id), /no longer exists/);
 });

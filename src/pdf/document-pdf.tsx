@@ -299,7 +299,7 @@ function ClassicPage({ doc }: { doc: BusinessDocument }) {
             <Text style={{ ...s.initials, color: accent }}>{initials}</Text>
           )}
           <Text style={{ ...s.name, color: accent }}>{issuer.name}</Text>
-          <Text>{issuer.address}</Text>
+          {issuer.address.trim() && <Text>{issuer.address}</Text>}
           {issuer.email && <Text>{issuer.email}</Text>}
           {issuer.phone && <Text>{issuer.phone}</Text>}
           {issuer.registration && (

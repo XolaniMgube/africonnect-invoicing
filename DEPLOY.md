@@ -75,5 +75,7 @@ Commit and push. Vercel builds and deploys. Its environment variables don’t ch
 | `20261208120000_edit_issued_documents.sql`                         | ⏳ pending — then redeploy `send-invoice` and `send-reminders` |
 | `20261209120000_lock_emailed_invoices.sql`                         | ⏳ pending (no function redeploy needed)                       |
 | `20261210120000_default_terms.sql`                                 | ⏳ pending (no function redeploy needed)                       |
+| `20261211120000_admin_deletes.sql`                                 | ⏳ pending (no function redeploy needed)                       |
+| `20261211130000_optional_business_contact.sql`                     | ⏳ pending (no function redeploy needed)                       |
 
 Functions last deployed: `send-invoice` on 2026-11-14 (unchanged since); `send-reminders` on 2026-12-04.

@@ -182,14 +182,8 @@ export function validateDocument(doc: BusinessDocument): string[] {
   // Not shown or edited any more; the editor keeps it in step with the date.
   else if (!validDate(doc.endDate) || doc.endDate < doc.date)
     errors.push(`Choose the ${doc.kind} date again.`);
-  if (
-    !doc.snapshot.issuer.name.trim() ||
-    !doc.snapshot.issuer.address.trim() ||
-    !doc.snapshot.issuer.email.trim()
-  )
-    errors.push(
-      "Complete the business name, email and address in business settings.",
-    );
+  if (!doc.snapshot.issuer.name.trim())
+    errors.push("Complete the business name in business settings.");
   if (!doc.lines.length) errors.push("Add at least one line item.");
   doc.lines.forEach((line, i) => {
     if (!line.name.trim()) errors.push(`Line ${i + 1}: enter an item name.`);

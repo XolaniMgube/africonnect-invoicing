@@ -8,6 +8,8 @@ import {
   Plus,
   ChevronRight,
   Building2,
+  ListFilter,
+  Trash2,
 } from "lucide-react";
 import { useData } from "@/components/provider";
 import {
@@ -18,6 +20,7 @@ import {
   Modal,
   SearchBox,
 } from "@/components/ui";
+import { Select } from "@/components/select";
 import {
   invoiceStatus,
   shownNumber,
@@ -38,7 +41,6 @@ export function CreateDocument({
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState(businessId || "");
   const [kind, setKind] = useState<BusinessDocument["kind"]>("invoice");
-  const [query, setQuery] = useState("");
   return (
     <>
       <Button onClick={() => setOpen(true)}>
@@ -59,43 +61,26 @@ export function CreateDocument({
           }}
         >
           <Field label="Document type">
-            <select
+            <Select
               value={kind}
-              onChange={(e) =>
-                setKind(e.target.value as BusinessDocument["kind"])
-              }
-            >
-              <option value="invoice">Invoice</option>
-              <option value="quotation">Quotation</option>
-            </select>
-          </Field>
-          {!businessId && (
-            <SearchBox
-              value={query}
-              onChange={setQuery}
-              placeholder="Find an issuing business…"
+              onChange={(v) => setKind(v as BusinessDocument["kind"])}
+              options={[
+                { value: "invoice", label: "Invoice" },
+                { value: "quotation", label: "Quotation" },
+              ]}
             />
-          )}
+          </Field>
           <Field label="Issuing client business">
-            <select
+            <Select
               required
+              searchable
+              placeholder="Choose a business"
               value={selected}
-              onChange={(e) => setSelected(e.target.value)}
-            >
-              <option value="">Choose a business</option>
-              {db?.businesses
-                .filter(
-                  (b) =>
-                    !b.archived &&
-                    (b.id === selected ||
-                      b.name.toLowerCase().includes(query.toLowerCase())),
-                )
-                .map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-            </select>
+              onChange={setSelected}
+              options={(db?.businesses ?? [])
+                .filter((b) => !b.archived || b.id === selected)
+                .map((b) => ({ value: b.id, label: b.name }))}
+            />
           </Field>
           <div className="info-note">
             <Building2 size={19} />
@@ -127,12 +112,33 @@ function matchesStatus(actual: InvoiceStatus, wanted: string) {
   return !wanted || actual === wanted;
 }
 export function DocumentList({ businessId }: { businessId?: string }) {
-  const { db } = useData();
+  const { db, employee } = useData();
+  const admin = employee?.role === "admin";
+  const [remove, setRemove] = useState<BusinessDocument | null>(null);
   const [kind, setKind] = useState<BusinessDocument["kind"]>("invoice");
   const [query, setQuery] = useState("");
   const [business, setBusiness] = useState("");
   const [status, setStatus] = useState("");
   if (!db) return null;
+  const anySuper = db.businesses.some((b) => b.isSuper);
+  const statusOptions = [
+    { value: "", label: "All statuses" },
+    { value: "draft", label: "Draft" },
+    { value: "issued", label: "Issued (not sent)" },
+    ...(kind === "quotation" && anySuper
+      ? [{ value: "emailed", label: "Emailed" }]
+      : []),
+    ...(kind === "invoice" && anySuper
+      ? [
+          { value: "unpaid", label: "Unpaid" },
+          { value: "partial", label: "Partially paid" },
+          { value: "overdue", label: "Overdue" },
+          { value: "paid", label: "Paid" },
+          { value: "cancelled", label: "Cancelled" },
+        ]
+      : []),
+    { value: "superseded", label: "Superseded" },
+  ];
   const docs = db.documents
     .filter(
       (d) =>
@@ -214,41 +220,26 @@ export function DocumentList({ businessId }: { businessId?: string }) {
           placeholder="Search document, business or customer…"
         />
         {!businessId && (
-          <select
+          <Select
             aria-label="Filter by client business"
             value={business}
-            onChange={(e) => setBusiness(e.target.value)}
-          >
-            <option value="">All client businesses</option>
-            {db.businesses.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
+            onChange={setBusiness}
+            leadingIcon={<Building2 size={17} />}
+            options={[
+              { value: "", label: "All client businesses" },
+              ...db.businesses.map((b) => ({ value: b.id, label: b.name })),
+            ]}
+          />
         )}
-        <select
+        <Select
           aria-label="Filter by status"
           value={status}
-          onChange={(e) => setStatus(e.target.value)}
-        >
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="issued">Issued (not sent)</option>
-          {kind === "quotation" && db.businesses.some((b) => b.isSuper) && (
-            <option value="emailed">Emailed</option>
-          )}
-          {kind === "invoice" && db.businesses.some((b) => b.isSuper) && (
-            <>
-              <option value="unpaid">Unpaid</option>
-              <option value="partial">Partially paid</option>
-              <option value="overdue">Overdue</option>
-              <option value="paid">Paid</option>
-              <option value="cancelled">Cancelled</option>
-            </>
-          )}
-          <option value="superseded">Superseded</option>
-        </select>
+          onChange={setStatus}
+          leadingIcon={<ListFilter size={17} />}
+          menuLabel="Filter by status"
+          searchable={false}
+          options={statusOptions}
+        />
       </div>
       {docs.length ? (
         <div className="table-scroll">
@@ -319,6 +310,15 @@ export function DocumentList({ businessId }: { businessId?: string }) {
                     >
                       <ChevronRight size={18} />
                     </Link>
+                    {admin && (
+                      <button
+                        className="icon-btn"
+                        aria-label={`Delete ${shownNumber(db, doc) || "Unnumbered draft"}`}
+                        onClick={() => setRemove(doc)}
+                      >
+                        <Trash2 size={17} />
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -342,6 +342,7 @@ export function DocumentList({ businessId }: { businessId?: string }) {
           </Button>
         </Empty>
       )}
+      <DeleteDocument doc={remove} onClose={() => setRemove(null)} />
       <div className="table-footer">
         <span>
           Showing {docs.length} {kind}
@@ -350,5 +351,91 @@ export function DocumentList({ businessId }: { businessId?: string }) {
         <span>All amounts in ZAR</span>
       </div>
     </section>
+  );
+}
+
+/** Admin only: confirms and permanently deletes an invoice or quotation. */
+export function DeleteDocument({
+  doc,
+  onClose,
+  onDeleted,
+}: {
+  doc: BusinessDocument | null;
+  onClose: () => void;
+  onDeleted?: () => void;
+}) {
+  const { db, deleteDocument } = useData();
+  const [deleting, setDeleting] = useState(false);
+  const [typed, setTyped] = useState("");
+  const shown = doc && db ? shownNumber(db, doc) : "";
+  // Drafts have no number yet, so they ask for DELETE instead.
+  const answer = shown || "DELETE";
+  const same = (a: string, b: string) =>
+    a.trim().toLowerCase() === b.trim().toLowerCase();
+  // The listed number, or the original one of an edited version (INV-0002-1).
+  const matches =
+    !!doc && (same(typed, answer) || (!!doc.number && same(typed, doc.number)));
+  const close = () => {
+    setTyped("");
+    onClose();
+  };
+  return (
+    <Modal
+      open={!!doc}
+      onOpenChange={close}
+      title={`Delete ${doc?.kind ?? "document"}?`}
+      description="This can’t be undone."
+    >
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!doc || !matches) return;
+          setDeleting(true);
+          const deleted = await deleteDocument(
+            doc.id,
+            `${doc.kind === "invoice" ? "Invoice" : "Quotation"} deleted.`,
+          );
+          setDeleting(false);
+          if (!deleted) return;
+          close();
+          onDeleted?.();
+        }}
+      >
+        <p>
+          <strong>{shown || "This unnumbered draft"}</strong> for{" "}
+          {doc?.snapshot.customer.name} will be permanently deleted
+          {doc?.kind === "invoice"
+            ? ", with its payments, emails and reminders."
+            : "."}
+        </p>
+        <Field
+          label={
+            shown
+              ? `Type the ${doc?.kind} number “${shown}” to confirm`
+              : "Type “DELETE” to confirm"
+          }
+        >
+          <input
+            value={typed}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => setTyped(e.target.value)}
+          />
+        </Field>
+        <div className="dialog-actions">
+          <Button variant="secondary" type="button" onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            type="submit"
+            disabled={!matches || deleting}
+          >
+            <Trash2 size={16} />
+            {deleting ? "Deleting…" : `Delete ${doc?.kind ?? "document"}`}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }

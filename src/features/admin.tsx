@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useData } from "@/components/provider";
 import { BusinessMark, Empty, PageHeading } from "@/components/ui";
+import { Select } from "@/components/select";
 import type { Role } from "@/domain/types";
 
 /** Admin only: roles, super businesses and who can see each one. */
@@ -37,11 +38,7 @@ export function Admin() {
 
   return (
     <>
-      <PageHeading
-        eyebrow="ADMIN"
-        title="Users & access"
-        description="Choose who is an admin, which businesses are super businesses, and which staff can see each super business."
-      />
+      <PageHeading eyebrow="ADMIN" title="Users & access" />
       <div className="admin-grid">
         <section className="card admin-card">
           <h2>Users</h2>
@@ -62,23 +59,25 @@ export function Admin() {
                   </strong>
                   <small>{e.email}</small>
                 </span>
-                <select
+                <Select
+                  className="role-select"
                   aria-label={`Role for ${e.name || e.email}`}
                   value={e.role}
                   disabled={!!busy}
-                  onChange={(event) =>
+                  onChange={(role) =>
                     void change(e.id, () =>
                       setEmployeeRole(
                         e.id,
-                        event.target.value as Role,
-                        `${e.name || e.email} is now ${event.target.value === "admin" ? "an admin" : "staff"}.`,
+                        role as Role,
+                        `${e.name || e.email} is now ${role === "admin" ? "an admin" : "staff"}.`,
                       ),
                     )
                   }
-                >
-                  <option value="admin">Admin</option>
-                  <option value="staff">Staff</option>
-                </select>
+                  options={[
+                    { value: "admin", label: "Admin" },
+                    { value: "staff", label: "Staff" },
+                  ]}
+                />
               </li>
             ))}
           </ul>

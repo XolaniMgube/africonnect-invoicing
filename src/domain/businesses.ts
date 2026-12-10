@@ -12,8 +12,6 @@ const PREFIX = /^([A-Za-z0-9][A-Za-z0-9-]{0,11})?$/;
 export function validateBusiness(business: Business): string[] {
   const errors: string[] = [];
   if (!business.name.trim()) errors.push("Enter the trading / company name.");
-  if (!business.email.trim()) errors.push("Enter a contact email.");
-  if (!business.address.trim()) errors.push("Enter the business address.");
   for (const [label, prefix] of [
     ["Invoice prefix", business.invoicePrefix],
     ["Quotation prefix", business.quotationPrefix],

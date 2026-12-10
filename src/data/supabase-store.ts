@@ -33,6 +33,8 @@ import type { InvoiceTracking, InvoiceVersion } from "../domain/types";
 import {
   customerInUse,
   parseDatabase,
+  removeBusiness,
+  removeDocument,
   removeRecord,
   setAccess,
   setRole,
@@ -857,6 +859,16 @@ export function createSupabaseStore(): Store {
     async deleteItem(db, id) {
       removeRecord(db, "items", id);
       await deleteRow("items", id);
+    },
+
+    async deleteDocument(db, id) {
+      removeDocument(db, id);
+      await maybe(supabase().rpc("delete_document", { target: id }));
+    },
+
+    async deleteBusiness(db, id) {
+      removeBusiness(db, id);
+      await maybe(supabase().rpc("delete_business", { target: id }));
     },
 
     async saveDocument(db, input, issue) {

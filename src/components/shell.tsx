@@ -21,23 +21,18 @@ import {
 import { hasVisibleUnsavedChanges } from "./unsaved";
 import { useData } from "./provider";
 import { Modal, SearchBox, BusinessMark, Button } from "./ui";
-export function Brand() {
+/** The login page shows the full logo; the dashboard its own wordmark. */
+export function Brand({ dashboard = false }: { dashboard?: boolean }) {
   return (
-    <div className="brand">
+    <span className="brand">
       <Image
-        src="/africonnect-logo.png"
-        alt=""
-        width={42}
-        height={48}
+        src={dashboard ? "/dashboard-logo.png" : "/full%20logo.png"}
+        alt="Africonnect Solutions"
+        width={2000}
+        height={1000}
         unoptimized
       />
-      <div>
-        <strong>
-          <span>AFRI</span>CONNECT
-        </strong>
-        <small>INVOICING</small>
-      </div>
-    </div>
+    </span>
   );
 }
 type Crumb = { label: string; href?: string };
@@ -122,14 +117,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const nav = (
     <>
       <div className="sidebar-top">
+        {/* The logo's dark text sits on a white tab joined to the top bar. */}
         <Link
           href="/overview"
+          className="sidebar-brand"
           onClick={close}
           aria-label="Africonnect Invoicing overview"
         >
-          <Brand />
+          <Brand dashboard />
         </Link>
-        <span className="workspace-label">EMPLOYEE WORKSPACE</span>
+        <span className="workspace-label">INVOICING TOOL</span>
       </div>
       <nav aria-label="Main navigation">
         <NavLink
@@ -167,9 +164,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
         )}
         {business && (
           <>
-            <div className="nav-section">
-              BUSINESS WORKSPACE
-              <span>{business.name}</span>
+            <div className="nav-section" title={business.name}>
+              {business.name}
             </div>
             <NavLink
               href={`/businesses/${business.id}`}
@@ -209,10 +205,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
         )}
       </nav>
       <div className="sidebar-bottom">
-        <div className="sidebar-note">
-          <span className="tiny-dot" /> A connected way to work.
-          <p>One workspace. Every client business.</p>
-        </div>
         <NavLink href="/help" active={path === "/help"} onNavigate={close}>
           <CircleHelp size={19} />
           <span>{local ? "Help & demo guide" : "Help"}</span>
@@ -267,41 +259,44 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <div className="mobile-nav">{nav}</div>
       </Modal>
       <div className="workspace">
-        <header className="topbar">
-          <div className="topbar-left">
-            <button
-              className="icon-btn mobile-toggle"
-              aria-label="Open navigation"
-              onClick={() => setMobile(true)}
-            >
-              <Menu size={22} />
-            </button>
-            <nav aria-label="Breadcrumb" className="breadcrumb">
-              {crumbs.map((crumb, i) =>
-                i < crumbs.length - 1 ? (
-                  <Fragment key={crumb.label + i}>
-                    <Link href={crumb.href!}>{crumb.label}</Link>
-                    <ChevronRight size={14} aria-hidden="true" />
-                  </Fragment>
-                ) : (
-                  <span key={crumb.label + i} aria-current="page">
-                    {crumb.label}
-                  </span>
-                ),
+        {/* Desktop: a floating white bar, joined to the sidebar's logo tab. */}
+        <div className="topbar-wrap">
+          <header className="topbar">
+            <div className="topbar-left">
+              <button
+                className="icon-btn mobile-toggle"
+                aria-label="Open navigation"
+                onClick={() => setMobile(true)}
+              >
+                <Menu size={22} />
+              </button>
+              <nav aria-label="Breadcrumb" className="breadcrumb">
+                {crumbs.map((crumb, i) =>
+                  i < crumbs.length - 1 ? (
+                    <Fragment key={crumb.label + i}>
+                      <Link href={crumb.href!}>{crumb.label}</Link>
+                      <ChevronRight size={14} aria-hidden="true" />
+                    </Fragment>
+                  ) : (
+                    <span key={crumb.label + i} aria-current="page">
+                      {crumb.label}
+                    </span>
+                  ),
+                )}
+              </nav>
+            </div>
+            <div className="topbar-right">
+              {local && (
+                <span className="demo-pill">
+                  <span /> Demo workspace
+                </span>
               )}
-            </nav>
-          </div>
-          <div className="topbar-right">
-            {local && (
-              <span className="demo-pill">
-                <span /> Demo workspace
+              <span className="avatar small" title={employee.email}>
+                {initials}
               </span>
-            )}
-            <span className="avatar small" title={employee.email}>
-              {initials}
-            </span>
-          </div>
-        </header>
+            </div>
+          </header>
+        </div>
         {business && (
           <div className="context-bar">
             <BusinessMark business={business} small />

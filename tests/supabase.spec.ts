@@ -55,6 +55,9 @@ async function createBusiness(page: Page, name: string) {
   await expect(
     page.getByRole("dialog").locator(".business-mark img"),
   ).toHaveAttribute("src", /\/storage\/v1\/object\/public\/business-logos\//);
+  // Adding a business is four steps; the rest keep their defaults.
+  for (let step = 0; step < 3; step++)
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page
     .getByRole("button", { name: "Save business", exact: true })
     .click();

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { MailCheck, Save } from "lucide-react";
 import { useData } from "@/components/provider";
 import { Button, Field } from "@/components/ui";
+import { Select } from "@/components/select";
 import type { Business } from "@/domain/types";
 import { isEmail } from "../../supabase/functions/_shared/invoice-email";
 import {
@@ -99,29 +100,25 @@ export function MailSettingsCard({ business }: { business: Business }) {
           void save();
         }}
       >
-        <div className="form-grid">
-          <Field label="Outgoing mail server">
+        <div className="form-cols">
+          <Field label="Outgoing mail server" size="lg">
             <input
               value={form.host}
               placeholder="mail.yourdomain.co.za"
               onChange={(e) => setForm({ ...form, host: e.target.value })}
             />
           </Field>
-          <Field label="Port" hint="465 (SSL) is what Afrihost uses.">
-            <select
-              value={form.port}
-              onChange={(e) =>
-                setForm({ ...form, port: Number(e.target.value) })
-              }
-            >
-              {MAIL_PORTS.map((p) => (
-                <option key={p} value={p}>
-                  {p === 465 ? "465 (SSL)" : `${p} (STARTTLS)`}
-                </option>
-              ))}
-            </select>
+          <Field label="Port" size="sm" hint="465 (SSL) is what Afrihost uses.">
+            <Select
+              value={String(form.port)}
+              onChange={(port) => setForm({ ...form, port: Number(port) })}
+              options={MAIL_PORTS.map((p) => ({
+                value: String(p),
+                label: p === 465 ? "465 (SSL)" : `${p} (STARTTLS)`,
+              }))}
+            />
           </Field>
-          <Field label="Username (mailbox address)">
+          <Field label="Username (mailbox address)" size="md">
             <input
               type="email"
               value={form.username}
@@ -130,6 +127,7 @@ export function MailSettingsCard({ business }: { business: Business }) {
           </Field>
           <Field
             label="Mailbox password"
+            size="md"
             hint={
               saved
                 ? "Saved. Leave empty to keep it, or type a new one."
@@ -144,9 +142,10 @@ export function MailSettingsCard({ business }: { business: Business }) {
             />
           </Field>
         </div>
-        <div className="form-grid mail-test">
+        <div className="form-cols mail-test">
           <Field
             label="Send test email to"
+            size="md"
             hint="Any inbox you can check, e.g. your own Gmail."
           >
             <input

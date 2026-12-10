@@ -153,6 +153,10 @@ export interface Store {
   /** Refuses a customer that any invoice or quotation uses. */
   deleteCustomer(db: Database, id: string): Promise<void>;
   deleteItem(db: Database, id: string): Promise<void>;
+  /** Admin only: a document and everything recorded against it. */
+  deleteDocument(db: Database, id: string): Promise<void>;
+  /** Admin only: a client business and everything it owns. */
+  deleteBusiness(db: Database, id: string): Promise<void>;
   saveDocument(
     db: Database,
     doc: BusinessDocument,

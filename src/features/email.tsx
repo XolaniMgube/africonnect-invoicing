@@ -18,6 +18,7 @@ import {
   parseRecipients,
   validateSendRequest,
 } from "../../supabase/functions/_shared/invoice-email";
+import { FormSection } from "@/components/form-layout";
 
 const STATUS: Record<EmailLog["status"], string> = {
   sent: "Sent",
@@ -157,8 +158,8 @@ export function EmailPanel({ doc }: { doc: BusinessDocument }) {
         open={!!form}
         onOpenChange={(v) => !v && setForm(null)}
         title={`Email ${kind} ${number}`}
-        description={`From ${business.name} <${business.emailFrom}>. Replies go to ${business.email}. The PDF is attached.`}
-        wide
+        description={`From ${business.name} <${business.emailFrom}>. Replies go to ${business.email.trim() || business.emailFrom}. The PDF is attached.`}
+        medium
       >
         {form && (
           <form
@@ -167,33 +168,45 @@ export function EmailPanel({ doc }: { doc: BusinessDocument }) {
               void send();
             }}
           >
-            <div className="form-grid">
-              <Field label="To" hint="Separate several addresses with commas.">
+            <FormSection title="Recipients">
+              <div className="form-cols">
+                <Field
+                  label="To"
+                  size="md"
+                  hint="Separate several addresses with commas."
+                >
+                  <input
+                    value={form.to}
+                    onChange={(e) => setForm({ ...form, to: e.target.value })}
+                  />
+                </Field>
+                <CcField
+                  value={form.cc}
+                  onChange={(cc) => setForm({ ...form, cc })}
+                />
+              </div>
+            </FormSection>
+            <FormSection title="Message">
+              <Field label="Subject">
                 <input
-                  value={form.to}
-                  onChange={(e) => setForm({ ...form, to: e.target.value })}
+                  maxLength={200}
+                  value={form.subject}
+                  onChange={(e) =>
+                    setForm({ ...form, subject: e.target.value })
+                  }
                 />
               </Field>
-              <CcField
-                value={form.cc}
-                onChange={(cc) => setForm({ ...form, cc })}
-              />
-            </div>
-            <Field label="Subject">
-              <input
-                maxLength={200}
-                value={form.subject}
-                onChange={(e) => setForm({ ...form, subject: e.target.value })}
-              />
-            </Field>
-            <Field label="Message">
-              <textarea
-                rows={8}
-                maxLength={5000}
-                value={form.message}
-                onChange={(e) => setForm({ ...form, message: e.target.value })}
-              />
-            </Field>
+              <Field label="Message">
+                <textarea
+                  rows={8}
+                  maxLength={5000}
+                  value={form.message}
+                  onChange={(e) =>
+                    setForm({ ...form, message: e.target.value })
+                  }
+                />
+              </Field>
+            </FormSection>
             {backend === "local" && (
               <p className="email-note">
                 Browser-only demo: sending is recorded but no email is

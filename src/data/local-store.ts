@@ -6,6 +6,8 @@ import type { Store } from "./store";
 import {
   loadDatabase,
   persistDatabase,
+  removeBusiness,
+  removeDocument,
   removeRecord,
   setAccess,
   setRole,
@@ -274,6 +276,12 @@ export function createLocalStore(): Store {
     },
     async deleteItem(db, id) {
       persistDatabase(localStorage, removeRecord(db, "items", id));
+    },
+    async deleteDocument(db, id) {
+      persistDatabase(localStorage, removeDocument(db, id));
+    },
+    async deleteBusiness(db, id) {
+      persistDatabase(localStorage, removeBusiness(db, id));
     },
     async saveDocument(db, doc, issue) {
       const next = persistDatabase(localStorage, saveDocument(db, doc, issue));

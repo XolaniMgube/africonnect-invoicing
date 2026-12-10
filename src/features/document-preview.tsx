@@ -54,7 +54,9 @@ function ClassicPreview({ doc }: { doc: BusinessDocument }) {
             <BusinessMark business={issuer} />
           )}
           <h2>{issuer.name}</h2>
-          <p className="preserve-lines">{issuer.address}</p>
+          {issuer.address.trim() && (
+            <p className="preserve-lines">{issuer.address}</p>
+          )}
           {issuer.email && <p>{issuer.email}</p>}
           {issuer.phone && <p>{issuer.phone}</p>}
           {issuer.registration && <p>Registration: {issuer.registration}</p>}

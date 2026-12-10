@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-11
+
+- **Admins can delete invoices, quotations and client businesses.** Documents get a delete (bin) button in the document list and on the document page; to confirm, you type the document number (or DELETE for a draft that has no number yet). Deleting one also removes its payments, emails and reminders. A document converted or revised from it stays as it is and only loses the link. Businesses get a delete button on their card, and you have to type the business's name to confirm; this deletes the business with all its documents, customers, items, access and mail settings. Staff don't see these buttons, and the database refuses them anyway. Documents of an archived business can't be deleted until it's restored. Archiving is still there for keeping records. Apply `20261211120000_admin_deletes.sql`.
+- **A business's contact email and address are now optional** when adding or editing it. Invoices and quotations leave out whatever is empty. When there's no contact email, replies to emailed invoices go to the sending mailbox. Apply `20261211130000_optional_business_contact.sql`.
+- **Business settings has a section list on the right** (Business identity, Banking details, Document preferences, Document design). It highlights the section you're scrolled to, and clicking a section scrolls to it. It's hidden on narrower screens.
+
+## 2026-12-10
+
+- **New look for every form field.** Text boxes, number and email fields, text areas and search boxes are now 44 px high with a 14 px font. They show a green border and soft green ring while you type and a red border when a value is invalid, and they don't shift when their state changes. The colours are design tokens (`--af-*` at the top of `globals.css`).
+- **Custom dropdowns** replace the browser's own select boxes everywhere: business status, document and category filters, document type, issuing business, unit, payment method, reminder repeat, mail port and user role. Menus float above cards and dialogs, open upwards when there's no room below, mark the chosen option with a tick, and work with the keyboard (arrows, typing to jump, Enter, Escape). Long lists, and the issuing business in **Create document**, have a search box in the menu; the separate “Find an issuing business” box is gone.
+- **Date fields are typed as DD/MM/YYYY** everywhere, whatever the browser's language (slashes are added as you type), and have a calendar button that opens a branded calendar (keyboard: arrows, Page Up/Down; **Today** button). Dates are still saved the same way.
+- **Search boxes** get a clear (×) button. Required fields show a red asterisk after the label. Checkboxes use the brand green.
+- **Add a client business is now four steps:** Business identity, Banking details, Document preferences and Document design, with a step list on the left (the current step highlighted, finished steps ticked). Each step's required fields are checked before **Continue**; **Back** keeps what was entered, and **Save business** is on the last step. **Business settings** shows the same four parts on one page, with the save bar staying at the bottom of the screen.
+- **Forms and dialogs:** dialogs keep their title and buttons in place while only the form scrolls, and their forms are grouped into titled sections with fields sized to their content (customer, item, email, reminder and mail settings forms). Customer and item dialogs have a **Cancel** button.
+- **Sidebar and overview tidy-up:** new dashboard logo, wider sidebar, “INVOICING TOOL” label, the open business's name in green, no subtitles under page titles, and darker, slightly larger supporting text.
+
 ## 2026-12-08
 
 - **Editing issued invoices and quotations** (every business): **Edit invoice** / **Edit quotation** now edits the document in place instead of creating a separate draft revision. It stays one document; the edited version gets the original number with a suffix (`INV-0002-1`, `-2`…), sharing the counter with payment updates. Until that version is emailed or downloaded, further edits keep its number; after that the next edit gets the next one. Each version's PDF is kept, and the original's is stored before the first edit. A cancelled invoice can't be edited, and an edit can't bring the total below what was paid.

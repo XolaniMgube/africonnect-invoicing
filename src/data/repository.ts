@@ -397,6 +397,61 @@ export function removeRecord(
   }
   return { ...db, [collection]: records.filter((r) => r.id !== id) };
 }
+/**
+ * Admin: permanently deletes an invoice or quotation with its payments,
+ * tracking, versions, emails and reminders. Documents converted or revised
+ * from it keep their own details and lose only the link.
+ */
+export function removeDocument(db: Database, id: string): Database {
+  const doc = db.documents.find((d) => d.id === id);
+  if (!doc) throw new Error("This document no longer exists.");
+  const b = db.businesses.find((b) => b.id === doc.businessId);
+  if (!b || b.archived)
+    throw new Error("Restore this business before editing its records.");
+  const other = <T extends { documentId: string }>(rows: T[]) =>
+    rows.filter((r) => r.documentId !== id);
+  return {
+    ...db,
+    documents: db.documents
+      .filter((d) => d.id !== id)
+      .map((d) => {
+        if (d.sourceQuotationId !== id && d.revisionOfId !== id) return d;
+        const copy = { ...d };
+        if (copy.sourceQuotationId === id) delete copy.sourceQuotationId;
+        if (copy.revisionOfId === id) delete copy.revisionOfId;
+        return copy;
+      }),
+    payments: other(db.payments),
+    tracking: other(db.tracking),
+    versions: other(db.versions),
+    emails: other(db.emails),
+    reminders: other(db.reminders),
+  };
+}
+/** Admin: permanently deletes a client business and everything it owns. */
+export function removeBusiness(db: Database, id: string): Database {
+  if (!db.businesses.some((b) => b.id === id))
+    throw new Error("This business no longer exists.");
+  const other = <T extends { businessId: string }>(rows: T[]) =>
+    rows.filter((r) => r.businessId !== id);
+  const gone = new Set(
+    db.documents.filter((d) => d.businessId === id).map((d) => d.id),
+  );
+  return {
+    ...db,
+    businesses: db.businesses.filter((b) => b.id !== id),
+    customers: other(db.customers),
+    items: other(db.items),
+    documents: other(db.documents),
+    access: other(db.access),
+    payments: other(db.payments),
+    tracking: db.tracking.filter((t) => !gone.has(t.documentId)),
+    emails: other(db.emails),
+    mailSettings: other(db.mailSettings),
+    reminders: other(db.reminders),
+    versions: other(db.versions),
+  };
+}
 /** Admin: make a business a super business, or an ordinary one again. */
 export function setSuper(db: Database, id: string, isSuper: boolean): Database {
   const business = db.businesses.find((b) => b.id === id);

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import fs from "node:fs/promises";
 import { createFixtures } from "../src/data/fixtures";
 // These tests use the fictional fixtures of the browser-only demo backend.
@@ -16,6 +16,16 @@ async function login(page: Page) {
   await expect(
     page.getByRole("heading", { name: "Workspace overview" }),
   ).toBeVisible();
+}
+/** "2099-12-31" → "31/12/2099", as date fields are typed. */
+const dmy = (iso: string) => iso.split("-").reverse().join("/");
+/** Picks an option, by value, in one of the app's Select dropdowns. */
+async function choose(trigger: Locator, value: string) {
+  await trigger.click();
+  await trigger
+    .page()
+    .locator(`.select-menu [role="option"][data-value="${value}"]`)
+    .click();
 }
 async function storage(page: Page) {
   return page.evaluate(() =>
@@ -68,7 +78,7 @@ test("login validation, protected direct routes, filters, session refresh and lo
     page.getByRole("heading", { name: "Workspace overview" }),
   ).toBeVisible();
   await page.goto("/businesses/green");
-  await page.getByLabel("Filter by status").selectOption("issued");
+  await choose(page.getByLabel("Filter by status"), "issued");
   await expect(page.locator("tbody:visible tr")).toHaveCount(2);
   await expect(page.locator("tbody:visible")).not.toContainText("Glen Zamba");
   await page.getByRole("tab", { name: /Quotations/ }).click();
@@ -88,6 +98,9 @@ test("business creation, editing, customers, catalogue, context switch and archi
   await page
     .getByLabel("Business address", { exact: true })
     .fill("1 Example Street");
+  // Adding a business is four steps; the rest keep their defaults.
+  for (let step = 0; step < 3; step++)
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page
     .getByRole("button", { name: "Save business", exact: true })
     .click();
@@ -146,7 +159,7 @@ test("business creation, editing, customers, catalogue, context switch and archi
   await expect(
     page.getByRole("heading", { name: "Test Plumbing Co" }),
   ).toHaveCount(0);
-  await page.getByLabel("Business status").selectOption("archived");
+  await choose(page.getByLabel("Business status"), "archived");
   await page.getByRole("button", { name: "Restore Test Plumbing Co" }).click();
   await page
     .getByRole("button", { name: "Restore business", exact: true })
@@ -176,7 +189,7 @@ test("invoice draft, scoped selectors, calculations, persistence, unsaved warnin
 }) => {
   await login(page);
   await page.getByRole("button", { name: "Create document" }).click();
-  await page.getByLabel("Issuing client business").selectOption("glen");
+  await choose(page.getByLabel("Issuing client business"), "glen");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   // The customer dropdown lists this business's customers and searches them.
   const customer = page.getByRole("combobox", {
@@ -324,10 +337,10 @@ test("empty business: inline customer, business-switch warning and a fresh edito
   );
   await expect(page.getByText("No invoices found")).toBeVisible();
   await page.getByRole("button", { name: "Create document" }).click();
-  await page
-    .getByRole("dialog")
-    .getByLabel("Document type")
-    .selectOption("quotation");
+  await choose(
+    page.getByRole("dialog").getByLabel("Document type"),
+    "quotation",
+  );
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page).toHaveURL(/moya\/documents\/new\?kind=quotation/);
   await expect(page.getByText("has no customers yet")).toBeVisible();
@@ -376,10 +389,10 @@ test("empty business: inline customer, business-switch warning and a fresh edito
   await page.getByRole("tab", { name: /Quotations/ }).click();
   await expect(page.locator("tbody:visible")).toContainText("Unnumbered draft");
   await page.getByRole("button", { name: "Create document" }).click();
-  await page
-    .getByRole("dialog")
-    .getByLabel("Document type")
-    .selectOption("quotation");
+  await choose(
+    page.getByRole("dialog").getByLabel("Document type"),
+    "quotation",
+  );
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Draft quotation" }),
@@ -414,7 +427,7 @@ test("editing issued invoices and quotations keeps one document with suffixed nu
       .click();
     await expect(page).toHaveURL(new RegExp(`/documents/${id}$`));
     await expect(
-      page.getByText(`Saving changes makes it ${number}-1.`),
+      page.getByText(`Saving changes gives it the number ${number}-1;`),
     ).toBeVisible();
     await page.getByLabel("Quantity", { exact: true }).first().fill("10");
     await page
@@ -975,7 +988,7 @@ test("the Templates page previews each template with sample details", async ({
   const preview = page.locator(".templates-preview .document-paper");
   await expect(preview).toContainText("Invoice to :");
   await expect(preview).toContainText("Sample Trading Co");
-  await page.getByLabel("Document").selectOption("quotation");
+  await choose(page.getByLabel("Document"), "quotation");
   await expect(preview).toContainText("Quotation to :");
   await expect(preview).not.toContainText("PAYMENT DETAILS");
   await page
@@ -1082,13 +1095,13 @@ test("admins manage roles, super businesses and access", async ({ page }) => {
     page.getByRole("heading", { name: "Users & access" }),
   ).toBeVisible();
   const myRole = page.getByLabel("Role for Demo employee");
-  await expect(myRole).toHaveValue("admin");
-  await expect(page.getByLabel("Role for Thandi Example")).toHaveValue("staff");
+  await expect(myRole).toHaveText("Admin");
+  await expect(page.getByLabel("Role for Thandi Example")).toHaveText("Staff");
 
   // The last admin can't be demoted.
-  await myRole.selectOption("staff");
+  await choose(myRole, "staff");
   await expect(page.getByText("Keep at least one admin.")).toBeVisible();
-  await expect(myRole).toHaveValue("admin");
+  await expect(myRole).toHaveText("Admin");
 
   const superGlen = page.getByLabel("Super business: Glen Zamba Construction");
   await superGlen.check();
@@ -1104,12 +1117,12 @@ test("admins manage roles, super businesses and access", async ({ page }) => {
     page.getByText("Thandi Example can now see Glen Zamba Construction."),
   ).toBeVisible();
 
-  await page.getByLabel("Role for Thandi Example").selectOption("admin");
+  await choose(page.getByLabel("Role for Thandi Example"), "admin");
   await expect(page.getByText("Thandi Example is now an admin.")).toBeVisible();
 
   await page.reload();
   await expect(superGlen).toBeChecked();
-  await expect(page.getByLabel("Role for Thandi Example")).toHaveValue("admin");
+  await expect(page.getByLabel("Role for Thandi Example")).toHaveText("Admin");
   // Admins see every business, so the access list is for staff only.
   await expect(access).toHaveCount(0);
 
@@ -1157,7 +1170,7 @@ test("super businesses record payments, due dates and cancellations; edits keep 
   const panel = page.getByRole("region", { name: "Payments" });
   await expect(panel).toBeVisible();
   const due = panel.getByLabel("Due date");
-  await due.fill("2099-12-31");
+  await due.fill("31/12/2099");
   await panel.getByRole("button", { name: "Save due date" }).click();
   await expect(page.getByText("Due date updated.")).toBeVisible();
   // Not emailed yet: still "Issued".
@@ -1233,13 +1246,13 @@ test("super businesses record payments, due dates and cancellations; edits keep 
     localStorage.setItem(key, JSON.stringify(db));
   });
   await page.reload();
-  await due.fill(issuedOn);
+  await due.fill(dmy(issuedOn));
   await panel.getByRole("button", { name: "Save due date" }).click();
   await expect(panel.locator(".badge")).toHaveText("Overdue");
 
   // Documents list shows the status and filters by it.
   await page.goto("/businesses/glen");
-  await page.getByLabel("Filter by status").selectOption("overdue");
+  await choose(page.getByLabel("Filter by status"), "overdue");
   await expect(page.locator("tbody:visible tr")).toHaveCount(1);
   await expect(page.locator("tbody:visible")).toContainText("GZ-INV-0001");
 
@@ -1447,7 +1460,7 @@ test("admins save a super business's own mailbox settings", async ({
   await expect(card.getByLabel("Username (mailbox address)")).toHaveValue(
     "info@africonnectsolutions.co.za",
   );
-  await expect(card.getByLabel("Port")).toHaveValue("465");
+  await expect(card.getByLabel("Port")).toHaveText("465 (SSL)");
   await card.getByRole("button", { name: "Save mail settings" }).click();
   await expect(card.getByRole("alert")).toContainText(
     "Enter the mailbox password.",
@@ -1465,11 +1478,11 @@ test("admins save a super business's own mailbox settings", async ({
     page.getByText(/browser-only demo can’t send email/),
   ).toBeVisible();
   // Once saved, the password can be left empty.
-  await card.getByLabel("Port").selectOption("587");
+  await choose(card.getByLabel("Port"), "587");
   await card.getByRole("button", { name: "Save mail settings" }).click();
   await expect(page.getByText("Mail settings saved.")).toBeVisible();
   await page.reload();
-  await expect(card.getByLabel("Port")).toHaveValue("587");
+  await expect(card.getByLabel("Port")).toHaveText("587 (STARTTLS)");
 });
 /** Glen as a super business that can email (demo), with the invoice emailed once. */
 async function emailedSuperInvoice(page: Page, send = true) {
@@ -1527,20 +1540,25 @@ test("reminders: after emailing, one at a time; edit, pause, resume, send now, c
   await expect(dialog.getByLabel("Subject")).toHaveValue(
     "Reminder: invoice GZ-INV-0001 from Glen Zamba Construction",
   );
-  await expect(dialog.getByLabel("Repeat").locator("option")).toHaveText([
+  await dialog.getByLabel("Repeat").click();
+  await expect(page.locator(".select-menu [role=option]")).toHaveText([
     "No repeat",
     "Every 5 minutes (testing)",
     "Every 3 working days",
     "Every 5 working days",
     "Every 7 working days",
   ]);
+  // Escape closes the menu, not the dialog.
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".select-menu")).toHaveCount(0);
+  await expect(dialog).toBeVisible();
   // Starts 7 days from today by default (changeable).
   const inAWeek = new Date(Date.now() + 2 * 3_600_000 + 7 * 86_400_000)
     .toISOString()
     .slice(0, 10);
-  await expect(dialog.getByLabel("Start date")).toHaveValue(inAWeek);
-  await dialog.getByLabel("Start date").fill("2099-11-20"); // a Friday
-  await dialog.getByLabel("Repeat").selectOption("working_days:3");
+  await expect(dialog.getByLabel("Start date")).toHaveValue(dmy(inAWeek));
+  await dialog.getByLabel("Start date").fill("20/11/2099"); // a Friday
+  await choose(dialog.getByLabel("Repeat"), "working_days:3");
   await dialog.getByRole("button", { name: "Set reminder" }).click();
   await expect(
     page.getByText("Reminder set for 20 Nov 2099 at 08:00."),
@@ -1559,8 +1577,8 @@ test("reminders: after emailing, one at a time; edit, pause, resume, send now, c
   // Edit it.
   await current.getByRole("button", { name: "Edit" }).click();
   dialog = page.getByRole("dialog", { name: /Edit the reminder/ });
-  await expect(dialog.getByLabel("Next reminder on")).toHaveValue("2099-11-20");
-  await expect(dialog.getByLabel("Repeat")).toHaveValue("working_days:3");
+  await expect(dialog.getByLabel("Next reminder on")).toHaveValue("20/11/2099");
+  await expect(dialog.getByLabel("Repeat")).toHaveText("Every 3 working days");
   await dialog.getByLabel("Subject").fill("Please settle GZ-INV-0001");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await expect(
@@ -1604,7 +1622,7 @@ test("reminders: after emailing, one at a time; edit, pause, resume, send now, c
   // Paying in full cancels a reminder, even a paused one.
   await panel.getByRole("button", { name: "Set reminder" }).click();
   dialog = page.getByRole("dialog", { name: /Set a reminder/ });
-  await dialog.getByLabel("Start date").fill("2099-12-01");
+  await dialog.getByLabel("Start date").fill("01/12/2099");
   await dialog.getByRole("button", { name: "Set reminder" }).click();
   await expect(dialog).toHaveCount(0);
   await current.getByRole("button", { name: "Pause" }).click();
@@ -1681,7 +1699,7 @@ test("payments update the invoice: listed with the balance, renumbered -1 when s
   await expect(set.getByLabel("Subject")).toHaveValue(
     "Reminder: invoice GZ-INV-0001-2 from Glen Zamba Construction",
   );
-  await set.getByLabel("Start date").fill("2099-11-20");
+  await set.getByLabel("Start date").fill("20/11/2099");
   await set.getByRole("button", { name: "Set reminder" }).click();
   await expect(set).toHaveCount(0);
   await panel
@@ -1799,4 +1817,131 @@ test("a draft can choose its number; the next continues from it", async ({
   await expect(
     page.getByRole("heading", { name: "GZ-QUO-0016", exact: true }),
   ).toBeVisible();
+});
+test("business settings: the section list follows the scroll and jumps to a section", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login(page);
+  await page.goto("/businesses/glen/settings");
+  const nav = page.getByRole("navigation", { name: "Sections" });
+  const item = (name: string) => nav.getByRole("button", { name });
+  await expect(item("Business identity")).toHaveAttribute(
+    "aria-current",
+    "location",
+  );
+  await item("Document preferences").click();
+  await expect(item("Document preferences")).toHaveAttribute(
+    "aria-current",
+    "location",
+  );
+  await expect(
+    page.getByRole("heading", { name: "Document preferences", level: 2 }),
+  ).toBeInViewport();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(item("Business identity")).toHaveAttribute(
+    "aria-current",
+    "location",
+  );
+  await page
+    .getByRole("heading", { name: "Banking details", level: 2 })
+    .evaluate((h) => h.scrollIntoView({ block: "start" }));
+  await expect(item("Banking details")).toHaveAttribute(
+    "aria-current",
+    "location",
+  );
+});
+test("admins delete documents and businesses", async ({ page }) => {
+  await login(page);
+  // From the list.
+  await page.goto("/businesses/glen");
+  await page.getByRole("button", { name: "Delete GZ-INV-0003" }).click();
+  const confirmDoc = page.getByRole("dialog");
+  await expect(confirmDoc).toContainText(
+    "with its payments, emails and reminders",
+  );
+  const deleteInvoice = confirmDoc.getByRole("button", {
+    name: "Delete invoice",
+  });
+  await expect(deleteInvoice).toBeDisabled();
+  await confirmDoc.getByRole("textbox").fill("GZ-INV-0001");
+  await expect(deleteInvoice).toBeDisabled();
+  await confirmDoc.getByRole("textbox").fill("GZ-INV-0003");
+  await deleteInvoice.click();
+  await expect(page.getByText("Invoice deleted.")).toBeVisible();
+  await expect(page.locator("tbody:visible")).not.toContainText("GZ-INV-0003");
+  // From the document itself.
+  await page.goto("/documents/glen-doc-3");
+  await page.getByRole("button", { name: "Delete GZ-QUO-0001" }).click();
+  await page.getByRole("dialog").getByRole("textbox").fill("GZ-QUO-0001");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Delete quotation" })
+    .click();
+  await expect(page.getByText("Quotation deleted.")).toBeVisible();
+  await expect(page).toHaveURL(/\/businesses\/glen$/);
+  // A draft has no number yet, so it asks for DELETE.
+  await page
+    .getByRole("button", { name: "Delete Unnumbered draft" })
+    .first()
+    .click();
+  const confirmDraft = page.getByRole("dialog");
+  await expect(confirmDraft).toContainText("Type “DELETE” to confirm");
+  await confirmDraft.getByRole("textbox").fill("delete");
+  await confirmDraft.getByRole("button", { name: "Delete invoice" }).click();
+  await expect(page.getByText("Invoice deleted.")).toBeVisible();
+  let saved = await storage(page);
+  const ids = saved.documents.map((d: { id: string }) => d.id);
+  expect(ids).not.toContain("glen-doc-2");
+  expect(ids).not.toContain("glen-doc-3");
+  expect(ids).not.toContain("glen-doc-1");
+  expect(ids).toContain("glen-doc-0");
+
+  // A business needs its name typed first.
+  await page.goto("/businesses");
+  await page.getByRole("button", { name: "Delete Moya Event Styling" }).click();
+  const dialog = page.getByRole("dialog");
+  const confirm = dialog.getByRole("button", { name: "Delete business" });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole("textbox").fill("Moya");
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole("textbox").fill("Moya Event Styling");
+  await confirm.click();
+  await expect(page.getByText("Business deleted.")).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Moya Event Styling" }),
+  ).toHaveCount(0);
+  saved = await storage(page);
+  expect(saved.businesses.some((b: { id: string }) => b.id === "moya")).toBe(
+    false,
+  );
+  expect(
+    saved.customers.some(
+      (c: { businessId: string }) => c.businessId === "moya",
+    ),
+  ).toBe(false);
+});
+test("a business can be added and saved without a contact email or address", async ({
+  page,
+}) => {
+  await login(page);
+  await page.getByRole("button", { name: "Add business", exact: true }).click();
+  await page.getByLabel("Trading / company name").fill("No Contact Trading");
+  for (let step = 0; step < 3; step++)
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Save business", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "No Contact Trading" }),
+  ).toBeVisible();
+  // Clearing them on an existing business saves too.
+  await page.goto("/businesses/glen/settings");
+  await page.getByLabel("Contact email").fill("");
+  await page.getByLabel("Business address", { exact: true }).fill("");
+  await page
+    .getByRole("button", { name: "Save business", exact: true })
+    .click();
+  await expect(page.getByText("Business profile saved.")).toBeVisible();
 });

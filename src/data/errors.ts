@@ -68,6 +68,11 @@ export function databaseMessage(error: Failure): string {
     /payments|invoice_tracking/.test(error.message ?? "")
   )
     return "Payments are not enabled in the database yet. Ask an administrator to apply the payments update. Nothing was saved.";
+  if (
+    ["PGRST202", "42883"].includes(error.code ?? "") &&
+    /delete_document|delete_business/.test(error.message ?? "")
+  )
+    return "Deleting documents and businesses isn’t enabled in the database yet. Ask an administrator to apply 20261211120000_admin_deletes.sql. Nothing was deleted.";
   switch (error.code) {
     case "P0001": // raised by a database rule
       return error.message || "The database rejected this change.";

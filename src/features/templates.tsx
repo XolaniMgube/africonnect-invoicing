@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Download } from "lucide-react";
 import { useData } from "@/components/provider";
 import { Button, Field, PageHeading } from "@/components/ui";
+import { Select } from "@/components/select";
 import {
   DESIGN_DEFAULTS,
   DOCUMENT_TEMPLATES,
@@ -74,11 +75,7 @@ export function Templates() {
 
   return (
     <>
-      <PageHeading
-        eyebrow="DOCUMENT DESIGN"
-        title="Templates"
-        description="Preview each invoice and quotation design. Each business chooses its template, colours and signature in its settings; issued documents keep the design they were issued with."
-      />
+      <PageHeading eyebrow="DOCUMENT DESIGN" title="Templates" />
       <div className="templates-layout">
         <section
           className="card templates-list"
@@ -119,15 +116,14 @@ export function Templates() {
         <section className="card templates-preview">
           <div className="templates-controls">
             <Field label="Document">
-              <select
+              <Select
                 value={kind}
-                onChange={(e) =>
-                  setKind(e.target.value as BusinessDocument["kind"])
-                }
-              >
-                <option value="invoice">Invoice</option>
-                <option value="quotation">Quotation</option>
-              </select>
+                onChange={(v) => setKind(v as BusinessDocument["kind"])}
+                options={[
+                  { value: "invoice", label: "Invoice" },
+                  { value: "quotation", label: "Quotation" },
+                ]}
+              />
             </Field>
             <Button
               variant="secondary"

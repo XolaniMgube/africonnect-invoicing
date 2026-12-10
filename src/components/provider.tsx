@@ -31,6 +31,7 @@ import {
   type ReminderInput,
 } from "@/domain/receivables";
 import { configError, merge, type Backend, type Employee } from "@/data/store";
+import { removeBusiness, removeDocument } from "@/data/repository";
 
 /** After this long away from the tab, records are re-read on return. */
 const REFRESH_AFTER_MS = 30_000;
@@ -124,6 +125,9 @@ type Actions = {
   /** Resolves true once deleted, or false after showing why not. */
   deleteCustomer(id: string, message: string): Promise<boolean>;
   deleteItem(id: string, message: string): Promise<boolean>;
+  /** Admin only. Resolves true once deleted. */
+  deleteDocument(id: string, message: string): Promise<boolean>;
+  deleteBusiness(id: string, message: string): Promise<boolean>;
   saveDocument(
     doc: BusinessDocument,
     issue: boolean,
@@ -541,6 +545,18 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         (await run(
           (db) => store.deleteItem(db, id).then(() => true),
           (db) => ({ ...db, items: db.items.filter((i) => i.id !== id) }),
+          message,
+        )) === true,
+      deleteDocument: async (id, message) =>
+        (await run(
+          (db) => store.deleteDocument(db, id).then(() => true),
+          (db) => removeDocument(db, id),
+          message,
+        )) === true,
+      deleteBusiness: async (id, message) =>
+        (await run(
+          (db) => store.deleteBusiness(db, id).then(() => true),
+          (db) => removeBusiness(db, id),
           message,
         )) === true,
       saveDocument: async (doc, issue, message) => {
