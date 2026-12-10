@@ -2,6 +2,7 @@ import Image from "next/image";
 import type { BusinessDocument } from "@/domain/types";
 import { calculate, dateLabel, money } from "@/domain/documents";
 import { BusinessMark } from "@/components/ui";
+import { closingSections } from "@/domain/templates";
 
 /** Bottom band: main colour, then two slanted stripes in the second colour. */
 export function ExecutiveBand({ className }: { className?: string }) {
@@ -33,6 +34,7 @@ export function ExecutivePreview({ doc }: { doc: BusinessDocument }) {
   const hasBank =
     invoice && [issuer.bank, issuer.accountNumber].some((v) => v.trim());
   const breakdown = doc.discountAmount > 0 || doc.taxRate > 0;
+  const { statement } = doc;
   return (
     <article
       className={`document-paper exec-paper ${draft ? "is-draft" : ""}`}
@@ -95,6 +97,12 @@ export function ExecutivePreview({ doc }: { doc: BusinessDocument }) {
         <dl>
           <dt>{word} Date</dt>
           <dd>{dateLabel(doc.date)}</dd>
+          {doc.kind === "invoice" && (
+            <>
+              <dt>Due Date</dt>
+              <dd>{dateLabel(doc.endDate)}</dd>
+            </>
+          )}
           <dt>{word} No</dt>
           <dd>{doc.number || "Assigned on issue"}</dd>
           {doc.sourceQuotationNumber && (
@@ -168,42 +176,70 @@ export function ExecutivePreview({ doc }: { doc: BusinessDocument }) {
             <span>Total</span>
             <strong>{money(totals.total)}</strong>
           </div>
+          {statement && (
+            <>
+              <div className="exec-payments-head">
+                <strong>Payments received</strong>
+              </div>
+              {statement.payments.map((p, i) => (
+                <div key={i}>
+                  <span>Paid {dateLabel(p.paidOn)}</span>
+                  <span>−{money(p.amount)}</span>
+                </div>
+              ))}
+              <div>
+                <span>Amount paid</span>
+                <span>{money(statement.paid)}</span>
+              </div>
+              <div className="exec-total">
+                <span>Balance due</span>
+                <strong>{money(statement.balance)}</strong>
+              </div>
+            </>
+          )}
         </div>
       </div>
-      {hasBank && (
-        <div className="exec-payment">
-          <strong>PAYMENT DETAILS</strong>
-          {issuer.bank && (
+      {/* Payment card, with the terms and notes beside it. */}
+      <div className="exec-closing">
+        {hasBank && (
+          <div className="exec-payment">
+            <strong>PAYMENT DETAILS</strong>
+            {issuer.bank && (
+              <p>
+                Bank Name: <b>{issuer.bank}</b>
+              </p>
+            )}
+            {issuer.accountNumber && (
+              <p>
+                Account No: <b>{issuer.accountNumber}</b>
+              </p>
+            )}
+            {issuer.accountName && (
+              <p>
+                Account Holder: <b>{issuer.accountName}</b>
+              </p>
+            )}
+            {issuer.branch && (
+              <p>
+                Branch Code: <b>{issuer.branch}</b>
+              </p>
+            )}
             <p>
-              Bank Name: <b>{issuer.bank}</b>
+              Reference: <b>{doc.originalNumber ?? (doc.number || "Draft")}</b>
             </p>
-          )}
-          {issuer.accountNumber && (
-            <p>
-              Account No: <b>{issuer.accountNumber}</b>
-            </p>
-          )}
-          {issuer.accountName && (
-            <p>
-              Account Holder: <b>{issuer.accountName}</b>
-            </p>
-          )}
-          {issuer.branch && (
-            <p>
-              Branch Code: <b>{issuer.branch}</b>
-            </p>
-          )}
-          <p>
-            Reference: <b>{doc.number || "Draft"}</b>
-          </p>
-        </div>
-      )}
-      {/* Executive omits the terms line (e.g. “Payment within 30 days.”). */}
-      {doc.notes && (
-        <div className="exec-notes">
-          <p className="preserve-lines">{doc.notes}</p>
-        </div>
-      )}
+          </div>
+        )}
+        {closingSections(doc).length > 0 && (
+          <div className="exec-notes">
+            {closingSections(doc).map((section) => (
+              <div key={section.id}>
+                <strong>{section.title}</strong>
+                <p className="preserve-lines">{section.text}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
       <footer className="exec-footer">
         <div className="exec-contact">
           <strong>CONTACT US</strong>

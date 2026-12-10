@@ -153,7 +153,7 @@ export function TemplateFields({
     label: string,
     hint?: string,
   ) => (
-    <Field label={label} hint={hint}>
+    <Field label={label} hint={hint} size="sm">
       <div className="color-field">
         <input
           type="color"
@@ -170,7 +170,7 @@ export function TemplateFields({
     max: number,
     hint?: string,
   ) => (
-    <Field label={label} hint={hint}>
+    <Field label={label} hint={hint} size="md">
       <input
         value={form[key]}
         maxLength={max}
@@ -179,12 +179,7 @@ export function TemplateFields({
     </Field>
   );
   return (
-    <div className="form-section">
-      <h3>Document design</h3>
-      <p>
-        How this business’s invoices and quotations look. Issued documents keep
-        the design they were issued with.
-      </p>
+    <div className="template-fields">
       <div
         className="template-options"
         role="radiogroup"
@@ -215,7 +210,7 @@ export function TemplateFields({
           </label>
         ))}
       </div>
-      <div className="form-grid">
+      <div className="form-cols">
         {color(
           "accent",
           template === "classic" ? "Document accent colour" : "Main colour",

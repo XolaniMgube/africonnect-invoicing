@@ -10,8 +10,9 @@ import {
   endDateFor,
   money,
   nextNumber,
-  reviseDocument,
+  numberTaken,
   saveDocument,
+  emailedLock,
   scoped,
   validateDocument,
 } from "../src/domain/documents";
@@ -19,6 +20,8 @@ import {
   loadDatabase,
   parseDatabase,
   persistDatabase,
+  removeBusiness,
+  removeDocument,
   removeRecord,
   setAccess,
   setRole,
@@ -58,20 +61,31 @@ import {
   checkSend,
   checkMailSettings,
   cancelReminder,
-  saToday,
   scheduleReminder,
-  autoReminderPlan,
-  setAutoRemindersPaused,
-  setReminderRules,
+  updateReminder,
+  setReminderPaused,
   nextInSeries,
+  REPEAT_CHOICES,
+  applyVersion,
+  currentInvoice,
+  markVersionSent,
+  planVersion,
+  shownNumber,
 } from "../src/domain/receivables";
 import {
+  sendTimeOn,
+  saDateOf,
+} from "../supabase/functions/_shared/working-days";
+import {
   defaultMessage,
+  defaultSubject,
   defaultReminderMessage,
   emailBody,
   parseRecipients,
+  paymentsKey,
   pdfName,
   validateSendRequest,
+  withNumber,
 } from "../supabase/functions/_shared/invoice-email";
 import { merge } from "../src/data/store";
 import {
@@ -80,7 +94,7 @@ import {
   storageMessage,
   OFFLINE,
 } from "../src/data/errors";
-import type { LineItem } from "../src/domain/types";
+import type { BusinessDocument, EmailLog, LineItem } from "../src/domain/types";
 const item = (price: number, quantity = 1): LineItem => ({
   id: "line",
   name: "Service",
@@ -168,59 +182,209 @@ test("issuing snapshots all identities and prices; later profile, customer and i
     db.documents.find((d) => d.id === issued.id),
     issued,
   );
-  assert.throws(
-    () => saveDocument(db, { ...issued, notes: "overwritten" }),
-    /Issued documents are preserved/g,
-  );
+  // An edit keeps the business and customer details it was issued with.
+  const edited = saveDocument(db, {
+    ...issued,
+    notes: "edited",
+  }).documents.find((d) => d.id === issued.id)!;
+  assert.deepEqual(edited.snapshot, issued.snapshot);
+  assert.equal(edited.number, issued.number);
 });
-test("issued originals are immutable and revisions receive the next number only on issue", () => {
+/** A draft revision as older versions of the app made them (still loads). */
+const legacyRevision = (original: BusinessDocument): BusinessDocument => ({
+  ...clone(original),
+  id: crypto.randomUUID(),
+  number: "",
+  status: "draft",
+  revisionOfId: original.id,
+  requestedNumber: undefined,
+  sourceQuotationId: undefined,
+  sourceQuotationNumber: undefined,
+  linkedInvoiceId: undefined,
+});
+test("issued documents are edited in place and go out as suffixed versions", () => {
   let db = createFixtures();
   for (const kind of ["invoice", "quotation"] as const) {
     const original = clone(
       db.documents.find((d) => d.kind === kind && d.status === "issued")!,
     );
-    assert.throws(
-      () => saveDocument(db, { ...original, notes: "overwrite" }, true),
-      /preserved/,
-    );
     const next = nextNumber(db.documents, db.businesses[0], kind);
-    const draft = reviseDocument(original);
-    draft.lines = [item(50, 2)];
-    db = saveDocument(db, draft);
-    assert.equal(db.documents.find((d) => d.id === draft.id)!.number, "");
+    const count = db.documents.length;
+    // Saving without a change counts nothing.
+    db = saveDocument(db, original, true);
+    assert.equal(db.documents.find((d) => d.id === original.id)!.edits, 0);
+    db = saveDocument(db, { ...original, lines: [item(50, 2)], number: "X" });
+    let doc = db.documents.find((d) => d.id === original.id)!;
+    assert.equal(db.documents.length, count, "still one document");
+    assert.equal(doc.number, original.number);
+    assert.equal(doc.status, "issued");
+    assert.equal(doc.edits, 1);
+    assert.equal(doc.totals.subtotal, 100);
+    assert.deepEqual(doc.snapshot.issuer, original.snapshot.issuer);
     assert.equal(nextNumber(db.documents, db.businesses[0], kind), next);
+    // The edit gets its number straight away.
+    let plan = planVersion(db, doc);
     assert.deepEqual(
-      db.documents.find((d) => d.id === original.id),
-      original,
+      [plan.action, "number" in plan && plan.number],
+      ["add", `${original.number}-1`],
     );
-    db = saveDocument(db, draft, true);
-    const revision = db.documents.find((d) => d.id === draft.id)!;
-    assert.equal(revision.number, next);
-    assert.equal(revision.revisionOfId, original.id);
-    assert.equal(revision.totals.subtotal, 100);
+    assert.equal(currentInvoice(db, doc).number, `${original.number}-1`);
+    assert.equal(currentInvoice(db, doc).originalNumber, original.number);
+    assert.equal(currentInvoice(db, doc).statement, undefined);
+    assert.equal(shownNumber(db, doc), `${original.number}-1`);
+    db = applyVersion(db, doc, plan);
+    // Edited again before it's given out: still -1.
+    db = saveDocument(db, { ...doc, notes: "Second change" });
+    doc = db.documents.find((d) => d.id === original.id)!;
+    plan = planVersion(db, doc);
     assert.deepEqual(
-      db.documents.find((d) => d.id === original.id),
-      original,
+      [plan.action, "number" in plan && plan.number],
+      ["update", `${original.number}-1`],
     );
-    const second = reviseDocument(revision);
-    db = saveDocument(db, second, true);
-    assert.notEqual(db.documents.find((d) => d.id === second.id)!.number, next);
-    assert.equal(documentToRow(second).revision_of_id, revision.id);
+    db = applyVersion(db, doc, plan);
+    // Downloaded or emailed: the next edit is -2.
+    db = markVersionSent(db, doc, "2026-12-08T08:00:00.000Z");
+    assert.equal(shownNumber(db, doc), `${original.number}-1`);
+    db = saveDocument(db, { ...doc, notes: "Third change" });
+    doc = db.documents.find((d) => d.id === original.id)!;
+    assert.equal(shownNumber(db, doc), `${original.number}-2`);
+    plan = planVersion(db, doc);
+    assert.deepEqual(
+      [plan.action, "number" in plan && plan.number],
+      ["add", `${original.number}-2`],
+    );
+    db = applyVersion(db, doc, plan);
+    // A version's number can't be chosen for a new document.
+    assert.match(
+      numberTaken(
+        db.documents,
+        {
+          id: "new",
+          businessId: doc.businessId,
+          kind,
+          number: `${original.number}-2`,
+        },
+        db.versions,
+      ),
+      /already used/,
+    );
     assert.equal(
-      parseDatabase(JSON.stringify(db)).documents.find(
-        (d) => d.id === second.id,
-      )!.revisionOfId,
-      revision.id,
-    );
-    assert.throws(
-      () =>
-        saveDocument(db, {
-          ...reviseDocument(original),
-          revisionOfId: "missing",
-        }),
-      /revision must refer/,
+      parseDatabase(JSON.stringify(db)).documents.find((d) => d.id === doc.id)!
+        .edits,
+      3,
     );
   }
+});
+test("edits of issued invoices respect payments, cancelling and revisions", () => {
+  let db = createFixtures();
+  const inv = db.documents.find(
+    (d) =>
+      d.businessId === "glen" && d.kind === "invoice" && d.status === "issued",
+  )!;
+  db.businesses = db.businesses.map((b) =>
+    b.id === inv.businessId ? { ...b, isSuper: true } : b,
+  );
+  db = recordPayment(db, {
+    id: "p1",
+    documentId: inv.id,
+    amount: 100,
+    paidOn: "2026-11-10",
+    method: "eft",
+    reference: "",
+  });
+  assert.throws(
+    () => saveDocument(db, { ...inv, lines: [item(50)] }),
+    /less than the .* already paid/,
+  );
+  db = saveDocument(db, { ...inv, notes: "Paid in part" });
+  const edited = db.documents.find((d) => d.id === inv.id)!;
+  const current = currentInvoice(db, edited);
+  assert.equal(current.number, `${inv.number}-1`);
+  assert.equal(current.statement!.paid, 100);
+  db = { ...db, payments: [] };
+  db = cancelInvoice(db, inv.id, "Wrong customer");
+  assert.throws(() => saveDocument(db, { ...edited, notes: "x" }), /cancelled/);
+});
+/** A successful email of a document (tests change the status). */
+const emailTo = (doc: BusinessDocument): EmailLog => ({
+  id: `e-${doc.id}`,
+  documentId: doc.id,
+  businessId: doc.businessId,
+  kind: "invoice",
+  recipients: ["a@b.co"],
+  cc: [],
+  subject: "Sent",
+  status: "sent",
+  error: "",
+  invoiceNumber: doc.number,
+  sentCopy: "",
+  sentCopyError: "",
+  createdAt: "2026-11-10T08:00:00Z",
+});
+test("quotations are Issued until emailed, then Emailed", () => {
+  const db = createFixtures();
+  const quote = db.documents.find(
+    (d) => d.kind === "quotation" && d.status === "issued",
+  )!;
+  assert.equal(invoiceStatus(db, quote), "issued");
+  assert.equal(
+    invoiceStatus({ ...db, emails: [emailTo(quote)] }, quote),
+    "emailed",
+  );
+  assert.equal(
+    invoiceStatus(db, { ...quote, emailedAt: "2026-11-10T08:00:00Z" }),
+    "emailed",
+  );
+});
+test("super business invoices can't be edited once emailed", () => {
+  let db = createFixtures();
+  const inv = db.documents.find(
+    (d) =>
+      d.businessId === "glen" && d.kind === "invoice" && d.status === "issued",
+  )!;
+  const email = (status: EmailLog["status"]): EmailLog => ({
+    id: `e-${status}`,
+    documentId: inv.id,
+    businessId: inv.businessId,
+    kind: "invoice",
+    recipients: ["a@b.co"],
+    cc: [],
+    subject: "Invoice",
+    status,
+    error: "",
+    invoiceNumber: inv.number,
+    sentCopy: "",
+    sentCopyError: "",
+    createdAt: "2026-11-10T08:00:00Z",
+  });
+  db = { ...db, emails: [email("sent")] };
+  // Not a super business: still editable.
+  assert.equal(emailedLock(db, inv), false);
+  db = saveDocument(db, { ...inv, notes: "Normal business edit" });
+  db.businesses = db.businesses.map((b) =>
+    b.id === inv.businessId ? { ...b, isSuper: true } : b,
+  );
+  const stored = db.documents.find((d) => d.id === inv.id)!;
+  assert.equal(emailedLock(db, stored), true);
+  assert.throws(
+    () => saveDocument(db, { ...stored, notes: "More work" }),
+    /already emailed/,
+  );
+  // Saving without changes is harmless.
+  saveDocument(db, stored);
+  // A failed email doesn't lock it; the server's mark does; quotations never lock.
+  assert.equal(
+    emailedLock({ ...db, emails: [email("failed")] }, stored),
+    false,
+  );
+  assert.equal(
+    emailedLock({ ...db, emails: [] }, { ...stored, emailedAt: "2026-11-10" }),
+    true,
+  );
+  assert.equal(
+    emailedLock(db, { ...stored, kind: "quotation", emailedAt: "2026-11-10" }),
+    false,
+  );
 });
 test("quoted identities survive conversion and issue; duplicate conversion opens the same invoice", () => {
   const db = createFixtures();
@@ -412,7 +576,6 @@ test("hiding item prices is saved, defaults to shown and carries into revisions 
   assert.equal(issued.showItemPrices, false);
   assert.deepEqual(issued.totals, before);
   assert.equal(documentToRow(issued).show_item_prices, false);
-  assert.equal(reviseDocument(issued).showItemPrices, false);
   const { db: converted, invoiceId } = convertQuotation(db, quote.id);
   assert.equal(
     converted.documents.find((d) => d.id === invoiceId)!.showItemPrices,
@@ -496,8 +659,27 @@ test("payments, due dates, cancelling and superseded invoices", () => {
   assert.throws(() => recordPayment(db, pay(10)), /super businesses/);
 
   db = setSuper(db, "glen", true);
+  // Not emailed yet: "issued", even past the due date.
+  assert.equal(invoiceStatus(db, inv, "2026-11-15"), "issued");
+  assert.equal(invoiceStatus(db, inv, "2026-12-02"), "issued");
+  // A payment before it was emailed still shows.
+  assert.equal(
+    invoiceStatus(recordPayment(db, pay(100)), inv, "2026-12-02"),
+    "partial",
+  );
+  // Emailed: unpaid, then overdue after the due date.
+  db = { ...db, emails: [{ ...emailTo(inv), status: "sent" }] };
   assert.equal(invoiceStatus(db, inv, "2026-11-15"), "unpaid");
   assert.equal(invoiceStatus(db, inv, "2026-12-02"), "overdue");
+  // A failed email doesn't count.
+  assert.equal(
+    invoiceStatus(
+      { ...db, emails: [{ ...emailTo(inv), status: "failed" }] },
+      inv,
+      "2026-11-15",
+    ),
+    "issued",
+  );
 
   db = recordPayment(db, pay(100, "p1"));
   assert.equal(invoiceStatus(db, inv, "2026-11-15"), "partial");
@@ -512,10 +694,10 @@ test("payments, due dates, cancelling and superseded invoices", () => {
     () => recordPayment(db, { ...pay(1), paidOn: "2999-01-01" }),
     /future/,
   );
-  // Can't cancel or revise while payments exist.
+  // Can't cancel (or make an old-style revision) while payments exist.
   assert.throws(() => cancelInvoice(db, inv.id, ""), /payments recorded/);
   assert.throws(
-    () => saveDocument(db, reviseDocument(inv)),
+    () => saveDocument(db, legacyRevision(inv)),
     /payments recorded/,
   );
   db = recordPayment(db, pay(amounts(db, inv).balance));
@@ -546,8 +728,8 @@ test("payments, due dates, cancelling and superseded invoices", () => {
   db = restoreInvoice(db, inv.id);
   assert.notEqual(invoiceStatus(db, inv), "cancelled");
 
-  // Issuing a revision supersedes the original (any business).
-  const revision = reviseDocument(inv);
+  // Issuing an old-style revision supersedes the original (any business).
+  const revision = legacyRevision(inv);
   db = saveDocument(db, revision);
   db = saveDocument(
     db,
@@ -611,6 +793,36 @@ test("invoice emails: recipients, wording, escaping and send checks", () => {
   assert.match(body.html, /Second &amp; last/);
   assert.match(body.text, /Balance due R\s?1\s?500,00 · Due 2026-12-01/);
   assert.equal(pdfName("INV/0001 a"), "Invoice-INV-0001-a.pdf");
+  // Quotations: their own wording, the total instead of a balance.
+  assert.equal(
+    defaultSubject("QUO-0001", "Neno Kweli", "quotation"),
+    "Quotation QUO-0001 from Neno Kweli",
+  );
+  assert.match(
+    defaultMessage({
+      number: "QUO-0001",
+      customerName: "Phelang",
+      contact: "",
+      businessName: "Neno Kweli",
+      total: 3000,
+      balance: 3000,
+      kind: "quotation",
+    }),
+    /attached quotation QUO-0001 for R\s?3\s?000,00\./,
+  );
+  const quoteBody = emailBody({
+    message: "Hi",
+    number: "QUO-0001",
+    businessName: "Neno Kweli",
+    balance: 3000,
+    dueDate: "",
+    kind: "quotation",
+    total: 3000,
+  });
+  assert.match(quoteBody.text, /Quotation QUO-0001 · Total R\s?3\s?000,00/);
+  assert.match(quoteBody.text, /The quotation is attached/);
+  assert.doesNotMatch(quoteBody.text, /Balance due/);
+  assert.equal(pdfName("QUO-0001", "quotation"), "Quotation-QUO-0001.pdf");
 
   // The app checks before calling the email service.
   let db = setSuper(createFixtures(), "glen", true);
@@ -625,6 +837,22 @@ test("invoice emails: recipients, wording, escaping and send checks", () => {
     emailFrom: "info@africonnectsolutions.co.za",
   });
   assert.equal(checkSend(db, request).id, inv.id);
+  // Issued quotations are emailed too; drafts aren't.
+  const quote = db.documents.find(
+    (d) =>
+      d.businessId === "glen" &&
+      d.kind === "quotation" &&
+      d.status === "issued",
+  )!;
+  assert.equal(checkSend(db, { ...ok, documentId: quote.id }).id, quote.id);
+  const draft = db.documents.find(
+    (d) => d.businessId === "glen" && d.status === "draft",
+  );
+  if (draft)
+    assert.throws(
+      () => checkSend(db, { ...ok, documentId: draft.id }),
+      /super businesses/,
+    );
   assert.throws(
     () => upsertBusiness(db, { ...db.businesses[0], emailFrom: "nope" }),
     /must be an email address/,
@@ -682,16 +910,16 @@ test("own-mailbox settings: super businesses only, password kept once saved", ()
   );
   assert.doesNotThrow(() => parseDatabase(JSON.stringify(db)));
 });
-test("reminders: scheduling rules and automatic cancellation", () => {
+test("reminders: one per invoice; edit, pause, resume, cancel; settled by payment", () => {
   let db = setSuper(createFixtures(), "glen", true);
   const inv = db.documents.find(
     (d) =>
       d.businessId === "glen" && d.kind === "invoice" && d.status === "issued",
   )!;
-  const input = (id: string, sendOn = saToday()) => ({
+  const input = (id: string, sendAt = sendTimeOn("2099-11-20")) => ({
     id,
     documentId: inv.id,
-    sendOn,
+    sendAt,
     repeatKind: "none" as const,
     recipients: ["client@customer.example"],
     cc: [],
@@ -703,13 +931,14 @@ test("reminders: scheduling rules and automatic cancellation", () => {
       businessName: "Glen",
     }),
   });
+  const find = (id: string) => db.reminders.find((r) => r.id === id)!;
   assert.throws(() => scheduleReminder(db, input("r1")), /Send invoices from/);
   db = upsertBusiness(db, {
     ...db.businesses.find((b) => b.id === "glen")!,
     emailFrom: "accounts@africonnectsolutions.co.za",
   });
   assert.throws(
-    () => scheduleReminder(db, input("r1", "2020-01-01")),
+    () => scheduleReminder(db, input("r1", sendTimeOn("2020-01-01"))),
     /today or a later/,
   );
   assert.throws(
@@ -717,20 +946,55 @@ test("reminders: scheduling rules and automatic cancellation", () => {
     /at least one recipient/,
   );
   db = scheduleReminder(db, input("r1"));
-  db = scheduleReminder(db, input("r2", "2099-12-31"));
   assert.deepEqual(
-    db.reminders.map((r) => [r.id, r.status, r.businessId]),
-    [
-      ["r1", "scheduled", "glen"],
-      ["r2", "scheduled", "glen"],
-    ],
+    [find("r1").status, find("r1").sendOn, find("r1").businessId],
+    ["scheduled", "2099-11-20", "glen"],
   );
-  assert.doesNotThrow(() => parseDatabase(JSON.stringify(db)));
+  // One reminder at a time: edit that one instead.
+  assert.throws(
+    () => scheduleReminder(db, input("r2")),
+    /already has a reminder/,
+  );
+  db = updateReminder(db, "r1", {
+    ...input("r1"),
+    subject: " Changed ",
+    repeatKind: "working_days",
+    repeatEvery: 3,
+  });
+  assert.deepEqual(
+    [find("r1").subject, find("r1").repeatKind, find("r1").repeatEvery],
+    ["Changed", "working_days", 3],
+  );
+  // Paused, then resumed after its time passed: the next 08:00 on a
+  // working day (Saturday 21 Nov 2099 → Monday 23 Nov).
+  db = setReminderPaused(db, "r1", true);
+  assert.equal(find("r1").status, "paused");
+  assert.throws(() => setReminderPaused(db, "r1", true), /already paused/);
+  db = updateReminder(db, "r1", {
+    ...find("r1"),
+    subject: "Edited while paused",
+  });
+  assert.equal(find("r1").status, "paused");
+  db = setReminderPaused(db, "r1", false, "2099-11-21T13:00:00.000Z");
+  assert.deepEqual(
+    [find("r1").status, find("r1").sendAt, find("r1").sendOn],
+    ["scheduled", "2099-11-23T06:00:00.000Z", "2099-11-23"],
+  );
   db = cancelReminder(db, "r1");
-  assert.equal(db.reminders[0].error, "Cancelled by an admin.");
-  assert.throws(() => cancelReminder(db, "r1"), /Only a scheduled reminder/);
+  assert.equal(find("r1").error, "Cancelled by an admin.");
+  assert.throws(
+    () => cancelReminder(db, "r1"),
+    /Only a scheduled or paused reminder/,
+  );
+  assert.throws(
+    () => updateReminder(db, "r1", input("r1")),
+    /Only a scheduled or paused reminder/,
+  );
 
-  // A part-payment keeps it; paying in full cancels it.
+  // A new one once it's finished; part-payment keeps it, paying in full
+  // cancels it even while paused.
+  db = scheduleReminder(db, input("r2"));
+  db = setReminderPaused(db, "r2", true);
   db = recordPayment(db, {
     id: "p1",
     documentId: inv.id,
@@ -739,7 +1003,7 @@ test("reminders: scheduling rules and automatic cancellation", () => {
     method: "eft",
     reference: "",
   });
-  assert.equal(db.reminders[1].status, "scheduled");
+  assert.equal(find("r2").status, "paused");
   db = recordPayment(db, {
     id: "p2",
     documentId: inv.id,
@@ -749,113 +1013,32 @@ test("reminders: scheduling rules and automatic cancellation", () => {
     reference: "",
   });
   assert.deepEqual(
-    [db.reminders[1].status, db.reminders[1].error],
+    [find("r2").status, find("r2").error],
     ["cancelled", "Not sent: the invoice was paid."],
   );
   assert.throws(() => scheduleReminder(db, input("r3")), /already paid/);
 
-  // Cancelling the invoice cancels its reminders.
+  // Cancelling the invoice cancels its reminder.
   db = { ...db, payments: [] };
   db = scheduleReminder(db, input("r4"));
   db = cancelInvoice(db, inv.id, "");
-  assert.equal(
-    db.reminders.find((r) => r.id === "r4")!.error,
-    "Not sent: the invoice was cancelled.",
-  );
+  assert.equal(find("r4").error, "Not sent: the invoice was cancelled.");
   // The default message has no amounts: the balance is added when it's sent.
   assert.doesNotMatch(input("x").message, /R\s?\d/);
-  // Older data without reminders loads.
-  const legacy = JSON.parse(JSON.stringify(db));
-  delete legacy.reminders;
-  assert.deepEqual(parseDatabase(JSON.stringify(legacy)).reminders, []);
-});
-test("automatic reminders: rules, pause and the plan shown on an invoice", () => {
-  let db = setSuper(createFixtures(), "glen", true);
-  const inv = db.documents.find(
-    (d) =>
-      d.businessId === "glen" && d.kind === "invoice" && d.status === "issued",
-  )!;
-  assert.throws(
-    () => setReminderRules(db, "green", true, [0]),
-    /super businesses/,
-  );
-  assert.throws(
-    () => setReminderRules(db, "glen", true, [0]),
-    /Send invoices from/,
-  );
-  db = upsertBusiness(db, {
-    ...db.businesses.find((b) => b.id === "glen")!,
-    emailFrom: "accounts@africonnectsolutions.co.za",
-  });
-  assert.throws(
-    () => setReminderRules(db, "glen", true, []),
-    /at least one day/,
-  );
-  assert.throws(
-    () => setReminderRules(db, "glen", true, [400]),
-    /a year after/,
-  );
-  assert.equal(autoReminderPlan(db, inv), null); // off by default
-  db = setReminderRules(db, "glen", true, [14, 0, 7, 7]);
-  assert.deepEqual(
-    db.businesses.find((b) => b.id === "glen")!.reminderOffsets,
-    [0, 7, 14],
-  );
-  // Profile edits keep the rules.
-  db = upsertBusiness(db, {
-    ...db.businesses.find((b) => b.id === "glen")!,
-    phone: "1",
-  });
-  assert.equal(db.businesses.find((b) => b.id === "glen")!.autoReminders, true);
-
-  db = setDueDate(db, inv.id, "2026-12-01");
-  let plan = autoReminderPlan(db, inv, "2026-12-10")!;
-  assert.deepEqual(
-    plan.steps.map((s) => [s.date, s.state]),
-    [
-      ["2026-12-01", "missed"], // more than 3 days ago, never sent
-      ["2026-12-08", "upcoming"], // within the catch-up window
-      ["2026-12-15", "upcoming"],
-    ],
-  );
-  assert.equal(plan.recipient, "accounts0@glen-customer.example");
-  assert.equal(plan.blocker, "");
-  // A sent automatic reminder shows against its rule.
-  db = {
-    ...db,
-    reminders: [
-      {
-        id: "a7",
-        documentId: inv.id,
-        businessId: "glen",
-        repeatKind: "none",
-        sendOn: "2026-12-08",
-        recipients: [],
-        cc: [],
-        subject: "",
-        message: "",
-        status: "sent",
-        error: "",
-        ruleOffset: 7,
-        createdAt: "",
-      },
-    ],
-  };
-  plan = autoReminderPlan(db, inv, "2026-12-10")!;
-  assert.equal(plan.steps[1].state, "sent");
-  db = setAutoRemindersPaused(db, inv.id, true);
-  assert.equal(autoReminderPlan(db, inv)!.paused, true);
-  // No customer email: flagged.
-  db = {
-    ...db,
-    customers: db.customers.map((c) =>
-      c.id === inv.customerId ? { ...c, email: "" } : c,
-    ),
-  };
-  assert.match(autoReminderPlan(db, inv)!.blocker, /has no email address/);
   assert.doesNotThrow(() => parseDatabase(JSON.stringify(db)));
+  // Older data: no reminders, or reminders with only a date (08:00 that day).
+  const legacy = JSON.parse(JSON.stringify(db));
+  delete legacy.reminders[0].sendAt;
+  assert.equal(
+    parseDatabase(JSON.stringify(legacy)).reminders[0].sendAt,
+    sendTimeOn(legacy.reminders[0].sendOn),
+  );
+  delete legacy.reminders;
+  delete legacy.versions;
+  const loaded = parseDatabase(JSON.stringify(legacy));
+  assert.deepEqual([loaded.reminders, loaded.versions], [[], []]);
 });
-test("repeating reminders: checks and the next one in the series", () => {
+test("repeating reminders: every 3/5/7 working days, or 5 minutes for testing", () => {
   let db = setSuper(createFixtures(), "glen", true);
   db = upsertBusiness(db, {
     ...db.businesses.find((b) => b.id === "glen")!,
@@ -865,61 +1048,154 @@ test("repeating reminders: checks and the next one in the series", () => {
     (d) =>
       d.businessId === "glen" && d.kind === "invoice" && d.status === "issued",
   )!;
+  assert.deepEqual(
+    REPEAT_CHOICES.map((c) => c.label),
+    [
+      "No repeat",
+      "Every 5 minutes (testing)",
+      "Every 3 working days",
+      "Every 5 working days",
+      "Every 7 working days",
+    ],
+  );
   const base = {
     id: "s1",
     documentId: inv.id,
-    sendOn: "2099-11-20",
+    sendAt: sendTimeOn("2099-11-20"),
     recipients: ["client@customer.example"],
     cc: [],
     subject: "Reminder",
     message: "",
   };
   assert.throws(
-    () => scheduleReminder(db, { ...base, repeatKind: "days", repeatEvery: 0 }),
-    /Repeat every 1 to 30 days/,
-  );
-  assert.throws(
     () =>
       scheduleReminder(db, {
         ...base,
-        repeatKind: "days",
-        repeatEvery: 7,
-        repeatUntil: "2099-11-01",
+        repeatKind: "working_days",
+        repeatEvery: 0,
       }),
-    /can’t end before/,
+    /Repeat every 1 to 30/,
   );
   db = scheduleReminder(db, {
     ...base,
     repeatKind: "working_days",
     repeatEvery: 3,
-    repeatUntil: "2099-12-31",
   });
   const first = db.reminders[0];
-  assert.equal(first.repeatKind, "working_days");
-  assert.doesNotThrow(() => parseDatabase(JSON.stringify(db)));
-  // 20 Nov 2099 is a Friday: 3 working days later is Wednesday 25 Nov.
-  const next = nextInSeries({ ...first, status: "sent" }, "2099-11-20")!;
+  // 20 Nov 2099 is a Friday: 3 working days later is Wednesday 25 Nov, 08:00.
+  const next = nextInSeries(
+    { ...first, status: "sent" },
+    "2099-11-20T10:00:30.000Z",
+  )!;
   assert.deepEqual(
-    [next.sendOn, next.status, next.seriesId, next.repeatEvery],
-    ["2099-11-25", "scheduled", "s1", 3],
+    [next.sendAt, next.sendOn, next.status, next.seriesId, next.repeatEvery],
+    ["2099-11-25T06:00:00.000Z", "2099-11-25", "scheduled", "s1", 3],
   );
   assert.notEqual(next.id, "s1");
-  // Later ones keep the same series and stop after the end date.
-  assert.equal(nextInSeries(next, "2099-11-25")!.seriesId, "s1");
-  assert.equal(
-    nextInSeries({ ...next, sendOn: "2099-12-30" }, "2099-12-30"),
-    null,
-  );
+  assert.equal(nextInSeries(next, next.sendAt)!.seriesId, "s1");
+  // Every 5 minutes: 5 minutes after it went out.
+  const quick = nextInSeries(
+    { ...first, repeatKind: "minutes", repeatEvery: 5 },
+    "2099-11-20T08:31:00.000Z",
+  )!;
+  assert.equal(quick.sendAt, "2099-11-20T08:36:00.000Z");
+  assert.equal(saDateOf(quick.sendAt), "2099-11-20");
   // One-off reminders don't repeat.
-  db = scheduleReminder(db, {
-    ...base,
-    id: "o1",
-    repeatKind: "none",
-    repeatEvery: 5,
-  });
-  const oneOff = db.reminders.find((r) => r.id === "o1")!;
+  const oneOff = scheduleReminder(
+    { ...db, reminders: [] },
+    { ...base, id: "o1", repeatKind: "none", repeatEvery: 5 },
+  ).reminders[0];
   assert.equal(oneOff.repeatEvery, undefined);
   assert.equal(nextInSeries(oneOff), null);
+});
+test("updated invoices: payments listed, -1/-2 numbers, renumbered only once sent", () => {
+  let db = setSuper(createFixtures(), "glen", true);
+  const inv = db.documents.find(
+    (d) =>
+      d.businessId === "glen" && d.kind === "invoice" && d.status === "issued",
+  )!;
+  const pay = (id: string, amount: number) =>
+    (db = recordPayment(db, {
+      id,
+      documentId: inv.id,
+      amount,
+      paidOn: "2026-11-10",
+      method: "eft",
+      reference: "",
+    }));
+  const sync = () => (db = applyVersion(db, inv, planVersion(db, inv)));
+  // No payments: the issued invoice itself.
+  assert.deepEqual(planVersion(db, inv), { action: "none" });
+  assert.equal(currentInvoice(db, inv), inv);
+
+  pay("p1", 100);
+  let plan = planVersion(db, inv);
+  assert.equal(plan.action, "add");
+  const current = currentInvoice(db, inv);
+  assert.equal(current.number, `${inv.number}-1`);
+  assert.equal(current.originalNumber, inv.number);
+  assert.deepEqual(current.statement, {
+    payments: [{ paidOn: "2026-11-10", amount: 100 }],
+    paid: 100,
+    balance: amounts(db, inv).balance,
+  });
+  // Not sent yet: the list still shows the issued number.
+  assert.equal(shownNumber(db, inv), inv.number);
+  sync();
+  assert.deepEqual(planVersion(db, inv), { action: "none" });
+
+  // Another payment before sending updates the same pending version.
+  pay("p2", 50);
+  plan = planVersion(db, inv);
+  assert.deepEqual(
+    [plan.action, "number" in plan && plan.number],
+    ["update", `${inv.number}-1`],
+  );
+  sync();
+  assert.equal(db.versions.length, 1);
+  assert.equal(db.versions[0].paid, 150);
+
+  // Sent: it's now the official number; the next payment starts -2.
+  db = markVersionSent(db, inv, "2026-11-12T10:00:00.000Z");
+  assert.equal(shownNumber(db, inv), `${inv.number}-1`);
+  pay("p3", 25);
+  plan = planVersion(db, inv);
+  assert.deepEqual(
+    [plan.action, "number" in plan && plan.number],
+    ["add", `${inv.number}-2`],
+  );
+  sync();
+  assert.equal(currentInvoice(db, inv).statement!.payments.length, 3);
+  // All payments deleted: the unsent -2 goes; the sent -1 stays.
+  db = { ...db, payments: [] };
+  plan = planVersion(db, inv);
+  assert.equal(plan.action, "remove");
+  sync();
+  assert.deepEqual(
+    db.versions.map((v) => v.number),
+    [`${inv.number}-1`],
+  );
+  assert.doesNotThrow(() => parseDatabase(JSON.stringify(db)));
+
+  // The number being sent replaces the original (or an earlier) one.
+  assert.equal(
+    withNumber("Invoice LCI-0006 from X", "LCI-0006", "LCI-0006-2"),
+    "Invoice LCI-0006-2 from X",
+  );
+  assert.equal(
+    withNumber("Re: LCI-0006-1", "LCI-0006", "LCI-0006-2"),
+    "Re: LCI-0006-2",
+  );
+  assert.equal(withNumber("LCI-00061", "LCI-0006", "LCI-0006-2"), "LCI-00061");
+  // The payments fingerprint ignores order and number formatting.
+  const a = { id: "a", paidOn: "2026-11-10", amount: 100 };
+  const b = { id: "b", paidOn: "2026-11-11", amount: "25.50" };
+  assert.equal(
+    paymentsKey([a, b]),
+    paymentsKey([b, { ...a, amount: "100.00" }]),
+  );
+  assert.match(paymentsKey([a]), /^[0-9a-f]{8}$/);
+  assert.notEqual(paymentsKey([a]), paymentsKey([{ ...a, amount: 101 }]));
 });
 test("a draft can choose its number; later ones continue from it", () => {
   let db = createFixtures();
@@ -960,8 +1236,6 @@ test("a draft can choose its number; later ones continue from it", () => {
     () => saveDocument(db, { ...other, requestedNumber: "x".repeat(41) }),
     /at most 40 characters/,
   );
-  // Revisions start without a chosen number.
-  assert.equal(reviseDocument(saved).requestedNumber, undefined);
 });
 test("invalid dates, prices, quantities, tax and missing issuer details are rejected", () => {
   const db = createFixtures();
@@ -970,7 +1244,7 @@ test("invalid dates, prices, quantities, tax and missing issuer details are reje
   doc.taxRate = 101;
   doc.date = "2026-02-30";
   doc.endDate = "2026-01-01";
-  doc.snapshot.issuer.address = "";
+  doc.snapshot.issuer.name = "";
   doc.customerId = "";
   assert.ok(validateDocument(doc).length >= 6);
   const noVat = clone(db.documents.find((d) => d.businessId === "green")!);
@@ -1036,6 +1310,8 @@ test("business profiles allow optional VAT numbers and require distinct, valid p
   const db = createFixtures();
   const green = db.businesses.find((b) => b.id === "green")!;
   assert.deepEqual(validateBusiness(green), []);
+  // Contact email and address are optional.
+  assert.deepEqual(validateBusiness({ ...green, email: "", address: "" }), []);
   for (const vat of ["", "   ", "DEMO-VAT-123"]) {
     const business = { ...green, taxRate: 15, vat };
     assert.deepEqual(validateBusiness(business), []);
@@ -1273,13 +1549,9 @@ test("discounts persist through drafts, issued edits, row mapping and quotation 
     roundTrip.documents.find((d) => d.id === invoice.id)!.discountAmount,
     10,
   );
-  const revision = reviseDocument(saved);
-  const edited = saveDocument(
-    converted.db,
-    { ...revision, discountAmount: 20 },
-    true,
-  );
-  assert.deepEqual(edited.documents.find((d) => d.id === revision.id)!.totals, {
+  const edited = saveDocument(converted.db, { ...saved, discountAmount: 20 });
+  assert.equal(edited.documents.find((d) => d.id === saved.id)!.edits, 1);
+  assert.deepEqual(edited.documents.find((d) => d.id === saved.id)!.totals, {
     subtotal: 100,
     tax: 12,
     total: 92,
@@ -1366,4 +1638,69 @@ test("Modern heading: registration above the number, draft stamp last", () => {
   );
   // Each line sits below the previous one.
   assert.ok(lines.every((l, i) => !i || l.top > lines[i - 1].top));
+});
+test("default CC: at most two valid addresses; older records have none", () => {
+  const db = createFixtures();
+  const business = { ...db.businesses[0], isSuper: true };
+  assert.deepEqual(
+    validateBusiness({
+      ...business,
+      defaultCc: ["a@example.com", "b@example.com"],
+    }),
+    [],
+  );
+  assert.deepEqual(
+    validateBusiness({
+      ...business,
+      defaultCc: ["a@example.com", "b@example.com", "c@example.com"],
+    }),
+    ["Add at most 2 default CC addresses."],
+  );
+  assert.deepEqual(validateBusiness({ ...business, defaultCc: ["nope"] }), [
+    "Default CC: check nope.",
+  ]);
+  const legacy = JSON.parse(JSON.stringify(db));
+  for (const b of legacy.businesses) delete b.defaultCc;
+  assert.deepEqual(
+    parseDatabase(JSON.stringify(legacy)).businesses[0].defaultCc,
+    [],
+  );
+  const row = businessToRow(business) as Record<string, unknown>;
+  delete row.default_cc;
+  assert.deepEqual(rowToBusiness(row as never).defaultCc, []);
+});
+
+test("admins delete a document with its records, or a whole business", () => {
+  const db = createFixtures();
+  const quote = db.documents.find(
+    (d) => d.kind === "quotation" && d.status === "issued",
+  )!;
+  const { db: converted, invoiceId } = convertQuotation(db, quote.id);
+  const invoice = converted.documents.find((d) => d.id === invoiceId)!;
+  assert.equal(invoice.sourceQuotationId, quote.id);
+  const withoutQuote = removeDocument(converted, quote.id);
+  assert.ok(!withoutQuote.documents.some((d) => d.id === quote.id));
+  // The converted invoice stays and only loses the link.
+  const kept = withoutQuote.documents.find((d) => d.id === invoice.id)!;
+  assert.equal(kept.sourceQuotationId, undefined);
+  assert.doesNotThrow(() => parseDatabase(JSON.stringify(withoutQuote)));
+  assert.throws(() => removeDocument(db, "missing"), /no longer exists/);
+  const archived = upsertBusiness(db, {
+    ...db.businesses.find((b) => b.id === quote.businessId)!,
+    archived: true,
+  });
+  assert.throws(() => removeDocument(archived, quote.id), /Restore/);
+
+  const id = quote.businessId;
+  const gone = removeBusiness(db, id);
+  assert.ok(!gone.businesses.some((b) => b.id === id));
+  for (const rows of [gone.customers, gone.items, gone.documents])
+    assert.ok(!rows.some((r) => r.businessId === id));
+  // Other businesses are untouched.
+  assert.equal(
+    gone.documents.length,
+    db.documents.filter((d) => d.businessId !== id).length,
+  );
+  assert.doesNotThrow(() => parseDatabase(JSON.stringify(gone)));
+  assert.throws(() => removeBusiness(gone, id), /no longer exists/);
 });

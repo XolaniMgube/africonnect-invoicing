@@ -1,16 +1,18 @@
 /**
  * Supabase Edge Function: sends scheduled payment reminders through each
- * business's own mailbox, with the invoice PDF attached and the balance as it
- * is today.
+ * business's own mailbox, with the invoice as it is now attached (the
+ * updated version listing the payments, once there are any) and the balance.
  *
- *   * The daily pg_cron job (12:00 SAST, see the reminders migration) calls it
- *     with the `x-reminders-token` header: every reminder due today or earlier
- *     is sent.
+ *   * The pg_cron job (every 5 minutes, see the reminders migrations) calls
+ *     it with the `x-reminders-token` header: every reminder whose send time
+ *     has come is sent (08:00 South African time on its date, or every few
+ *     minutes for testing).
  *   * An Admin's "Send now" calls it signed in, with `{ reminderId }`: that
  *     one reminder is sent straight away.
  *
- * Reminders for invoices that are paid, cancelled or replaced by a revision
- * are cancelled instead of sent.
+ * A repeating reminder schedules its next one after each send. Reminders for
+ * invoices that are paid, cancelled or replaced by a revision are cancelled
+ * instead of sent; paused ones wait.
  *
  * Deploy (no login is involved for the daily job, so JWT checks are off; the
  * function checks the token or the admin itself):
@@ -24,23 +26,8 @@ import {
   cors,
   deliverInvoiceEmail,
   json,
-  saToday,
 } from "../_shared/deno/runtime.ts";
-import { nextReminderDate, type RepeatKind } from "../_shared/working-days.ts";
-import {
-  defaultReminderMessage,
-  defaultReminderSubject,
-  isEmail,
-} from "../_shared/invoice-email.ts";
-
-/** A missed day (e.g. the project was paused) is still sent this many days late. */
-const CATCH_UP_DAYS = 3;
-
-const daysBetween = (from: string, to: string) =>
-  Math.round(
-    (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) /
-      86_400_000,
-  );
+import { nextSendAt, type RepeatKind } from "../_shared/working-days.ts";
 
 /** Stops starting new emails after this long, so a run never times out. */
 const TIME_BUDGET_MS = 100_000;
@@ -75,21 +62,19 @@ async function finish(
  */
 async function scheduleNext(admin: SupabaseClient, reminder: Row) {
   const kind = (reminder.repeat_kind ?? "none") as RepeatKind;
-  if (kind === "none" || !reminder.repeat_every) return null;
-  const next = nextReminderDate(
-    reminder.send_on,
-    saToday(),
-    kind,
-    reminder.repeat_every,
-    reminder.repeat_until,
-  );
+  const next = nextSendAt({
+    sendAt: reminder.send_at,
+    repeatKind: kind,
+    repeatEvery: reminder.repeat_every,
+    repeatUntil: reminder.repeat_until,
+  });
   if (!next) return null;
   const { data } = await admin
     .from("reminders")
     .insert({
       document_id: reminder.document_id,
       business_id: reminder.business_id,
-      send_on: next,
+      send_at: next,
       recipients: reminder.recipients,
       cc: reminder.cc ?? [],
       subject: reminder.subject,
@@ -164,127 +149,6 @@ async function process(
   return done;
 }
 
-/**
- * Automatic reminders: for every unpaid issued invoice of a super business
- * with automatic reminders on, creates and sends the reminder of the rule
- * whose day has arrived — at most one per rule and invoice. Stops starting
- * new ones when time runs short; the next run (within the catch-up window)
- * continues.
- */
-async function sendAutomatic(
-  admin: SupabaseClient,
-  today: string,
-  started: number,
-) {
-  const results: Row[] = [];
-  const { data: businesses } = await admin
-    .from("businesses")
-    .select("*")
-    .eq("is_super", true)
-    .eq("auto_reminders", true)
-    .eq("archived", false);
-  for (const business of businesses ?? []) {
-    if (!business.email_from) continue;
-    const { data: docs } = await admin
-      .from("documents")
-      .select("*")
-      .eq("business_id", business.id)
-      .eq("kind", "invoice")
-      .eq("status", "issued");
-    const ids = (docs ?? []).map((d: Row) => d.id);
-    if (!ids.length) continue;
-    const [tracking, payments, revisions, done, customers] = await Promise.all([
-      admin.from("invoice_tracking").select("*").in("document_id", ids),
-      admin
-        .from("payments")
-        .select("document_id, amount")
-        .in("document_id", ids),
-      admin
-        .from("documents")
-        .select("revision_of_id")
-        .in("revision_of_id", ids)
-        .eq("status", "issued"),
-      admin
-        .from("reminders")
-        .select("document_id, rule_offset")
-        .in("document_id", ids)
-        .not("rule_offset", "is", null),
-      admin
-        .from("customers")
-        .select("id, email")
-        .eq("business_id", business.id),
-    ]);
-    for (const doc of docs ?? []) {
-      const t = (tracking.data ?? []).find(
-        (x: Row) => x.document_id === doc.id,
-      );
-      if (t?.cancelled_at || t?.auto_reminders_paused) continue;
-      if ((revisions.data ?? []).some((r: Row) => r.revision_of_id === doc.id))
-        continue;
-      const paid = (payments.data ?? [])
-        .filter((p: Row) => p.document_id === doc.id)
-        .reduce(
-          (sum: number, p: Row) => sum + Math.round(Number(p.amount) * 100),
-          0,
-        );
-      if (paid >= Math.round(Number(doc.total) * 100)) continue;
-      const late = daysBetween(t?.due_date ?? doc.end_date, today);
-      const sent = new Set(
-        (done.data ?? [])
-          .filter((r: Row) => r.document_id === doc.id)
-          .map((r: Row) => r.rule_offset),
-      );
-      // The latest rule whose day has arrived (within the catch-up window).
-      const offset = [...(business.reminder_offsets as number[])]
-        .sort((a, b) => b - a)
-        .find((o) => o <= late && late <= o + CATCH_UP_DAYS && !sent.has(o));
-      if (offset === undefined) continue;
-      if (Date.now() - started > TIME_BUDGET_MS) return results;
-      const snapshot = doc.snapshot?.customer ?? {};
-      const email =
-        (customers.data ?? []).find((c: Row) => c.id === doc.customer_id)
-          ?.email ||
-        snapshot.email ||
-        "";
-      if (!isEmail(email)) continue; // Shown on the invoice in the app.
-      const { data: row } = await admin
-        .from("reminders")
-        .insert({
-          document_id: doc.id,
-          business_id: doc.business_id,
-          send_on: today,
-          recipients: [email.trim()],
-          cc: [],
-          subject: defaultReminderSubject(doc.number, business.name),
-          message: defaultReminderMessage({
-            number: doc.number,
-            customerName: snapshot.name ?? "",
-            contact: snapshot.contact ?? "",
-            businessName: business.name,
-          }),
-          status: "sending",
-          rule_offset: offset,
-          created_by: null,
-        })
-        .select()
-        .maybeSingle();
-      // No row: another run already created this rule's reminder.
-      if (!row) continue;
-      try {
-        const done = await process(admin, row, null);
-        if (done) results.push(done);
-      } catch (e) {
-        const done = await finish(admin, row.id, {
-          status: "failed",
-          error: e instanceof Error ? e.message : "The reminder failed.",
-        });
-        if (done) results.push(done);
-      }
-    }
-  }
-  return results;
-}
-
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -316,9 +180,11 @@ Deno.serve(async (req) => {
     .from("reminders")
     .select("*")
     .eq("status", "scheduled")
-    .order("send_on")
+    .order("send_at")
     .limit(100);
-  query = only ? query.eq("id", only) : query.lte("send_on", saToday());
+  query = only
+    ? query.eq("id", only)
+    : query.lte("send_at", new Date().toISOString());
   const { data: due, error: dueError } = await query;
   if (dueError) return json({ error: dueError.message }, 500);
   if (only && !due?.length)
@@ -348,9 +214,6 @@ Deno.serve(async (req) => {
       if (done) results.push(done);
     }
   }
-
-  // The daily run also sends automatic reminders.
-  if (!only) results.push(...(await sendAutomatic(admin, saToday(), started)));
 
   const count = (status: string) =>
     results.filter((r) => r.status === status).length;

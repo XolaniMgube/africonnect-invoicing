@@ -3,7 +3,7 @@
 -- that is rolled back, so no test data is left behind.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(137);
+select plan(170);
 
 -- People: one employee, one signed-in user who is not an employee.
 insert into auth.users (id, email) values
@@ -83,6 +83,14 @@ select throws_ok(
   $$update public.businesses set website = repeat('w', 101)
     where id = '10000000-0000-4000-8000-000000000002'$$,
   '23514', null, 'the website has at most 100 characters');
+select lives_ok(
+  $$update public.businesses set default_cc = array['a@example.com', 'b@example.com']
+    where id = '10000000-0000-4000-8000-000000000002'$$,
+  'a business can have two default CC addresses');
+select throws_ok(
+  $$update public.businesses set default_cc = array['a@example.com', 'b@example.com', 'c@example.com']
+    where id = '10000000-0000-4000-8000-000000000002'$$,
+  '23514', null, 'at most two default CC addresses');
 
 insert into public.customers (id, business_id, name) values
   ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'Customer A'),
@@ -158,15 +166,22 @@ select ok(
   (select issued_at is not null and issued_by is not null
    from public.documents where id = '30000000-0000-4000-8000-000000000001'),
   'issuing records when and by whom');
-select throws_ok(
-  $$update public.documents set notes = 'Changed after issue'
-    where id = '30000000-0000-4000-8000-000000000001'$$,
-  'P0001', 'Issued documents are preserved. Create a draft revision to make changes.',
-  'issued invoices cannot be overwritten');
+update public.documents set updated_at = now(), number = 'X', edits = 5
+  where id = '30000000-0000-4000-8000-000000000001';
+select is(
+  (select number || ' ' || edits from public.documents where id = '30000000-0000-4000-8000-000000000001'),
+  'TB-INV-0001 0', 'saving an issued invoice unchanged counts no edit and keeps its number');
+update public.documents set notes = 'Changed after issue', requested_number = 'Y'
+  where id = '30000000-0000-4000-8000-000000000001';
+select is(
+  (select notes || ' ' || number || ' ' || edits || ' ' || requested_number from public.documents where id = '30000000-0000-4000-8000-000000000001'),
+  'Changed after issue TB-INV-0001 1 ', 'an issued invoice can be edited: same number, one more edit');
+update public.documents set notes = 'Updated'
+  where id = '30000000-0000-4000-8000-000000000001';
 select throws_ok(
   $$update public.documents set status = 'draft'
     where id = '30000000-0000-4000-8000-000000000001'$$,
-  'P0001', 'Issued documents are preserved. Create a draft revision to make changes.',
+  'P0001', 'An issued document can’t go back to being a draft.',
   'issued invoices cannot return to draft');
 select throws_ok(
   $$delete from public.documents where id = '30000000-0000-4000-8000-000000000002'$$,
@@ -213,11 +228,9 @@ select throws_ok(
   'draft quotations cannot be converted');
 update public.documents set status = 'issued'
   where id = '30000000-0000-4000-8000-000000000003';
-select throws_ok(
-  $$update public.documents set notes = 'Changed after issue'
-    where id = '30000000-0000-4000-8000-000000000003'$$,
-  'P0001', 'Issued documents are preserved. Create a draft revision to make changes.',
-  'issued quotations cannot be overwritten');
+select is(
+  (select edits from public.documents where id = '30000000-0000-4000-8000-000000000003'),
+  0, 'a newly issued quotation has no edits');
 select lives_ok(
   $$select pg_temp.new_doc('30000000-0000-4000-8000-000000000004', 'invoice',
       '{"source_quotation_id":"30000000-0000-4000-8000-000000000003","source_quotation_number":"FAKE"}')$$,
@@ -435,6 +448,12 @@ select throws_ok($$insert into public.payments (document_id, business_id, amount
     values ('30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', 10, '2026-11-10', 'eft')$$,
   'P0001', 'Restore this invoice before recording a payment.', 'cancelled invoices take no payments');
 select throws_ok(
+  $$update public.documents set notes = 'Edit while cancelled' where id = '30000000-0000-4000-8000-000000000023'$$,
+  'P0001', 'This invoice is cancelled. Restore it before editing it.', 'cancelled invoices cannot be edited');
+select throws_like(
+  $$update public.documents set subtotal = 10, tax = 0, total = 10 where id = '30000000-0000-4000-8000-000000000040'$$,
+  '%less than the R115.00 already paid%', 'an edit cannot bring the total below what was paid');
+select throws_ok(
   $$update public.invoice_tracking set due_date = '2020-01-01'
     where document_id = '30000000-0000-4000-8000-000000000023'$$,
   'P0001', 'The due date can’t be before the invoice date.', 'due dates follow the invoice date');
@@ -517,32 +536,46 @@ select is(
   'mail.example.co.za:587 secret', 'the password is stored encrypted and read back for sending');
 set local role authenticated;
 
--- ─── Scheduled reminders ───
+-- ─── Reminders: one per invoice; edit, pause, resume, cancel ───
 set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000003","role":"authenticated"}';
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000003';
-select lives_ok($$insert into public.reminders (id, document_id, business_id, send_on, recipients, subject)
-    values ('50000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000040', '10000000-0000-4000-8000-000000000001', public.sa_today() + 3, '{client@x.co.za}', 'Reminder')$$, 'admins schedule a reminder');
-select throws_ok($$insert into public.reminders (id, document_id, business_id, send_on, recipients, subject)
-    values ('50000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000040', '10000000-0000-4000-8000-000000000001', public.sa_today() + -1, '{client@x.co.za}', 'Reminder')$$,
-  'P0001', 'Choose today or a later date.', 'reminders cannot be scheduled in the past');
+select lives_ok($$insert into public.reminders (id, document_id, business_id, send_at, recipients, subject)
+    values ('50000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000040', '10000000-0000-4000-8000-000000000001', now() + interval '3 days', '{client@x.co.za}', 'Reminder')$$, 'admins schedule a reminder');
+select is(
+  (select send_on = (send_at at time zone 'Africa/Johannesburg')::date from public.reminders where id = '50000000-0000-4000-8000-000000000001'),
+  true, 'the reminder''s date is the South African date of its send time');
+select throws_ok($$insert into public.reminders (id, document_id, business_id, send_at, recipients, subject)
+    values ('50000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000040', '10000000-0000-4000-8000-000000000001', now() + interval '1 day', '{client@x.co.za}', 'Reminder')$$,
+  'P0001', 'This invoice already has a reminder. Edit, pause or cancel that one.', 'an invoice has one reminder at a time');
 set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}';
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000001';
-select throws_ok($$insert into public.reminders (id, document_id, business_id, send_on, recipients, subject)
-    values ('50000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000040', '10000000-0000-4000-8000-000000000001', public.sa_today() + 1, '{client@x.co.za}', 'Reminder')$$,
-  'P0001', 'Only an admin can schedule or cancel reminders.', 'staff cannot schedule reminders');
+select throws_ok($$insert into public.reminders (id, document_id, business_id, send_at, recipients, subject)
+    values ('50000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', now() + interval '1 day', '{client@x.co.za}', 'Reminder')$$,
+  'P0001', 'Only an admin can schedule, change or cancel reminders.', 'staff cannot schedule reminders');
 update public.reminders set status = 'cancelled' where id = '50000000-0000-4000-8000-000000000001';
 set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000003","role":"authenticated"}';
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000003';
 select is((select status from public.reminders where id = '50000000-0000-4000-8000-000000000001'), 'scheduled',
   'staff cannot cancel reminders');
-select lives_ok($$update public.reminders set status = 'cancelled' where id = '50000000-0000-4000-8000-000000000001'$$,
-  'admins cancel a scheduled reminder');
+select lives_ok($$update public.reminders set status = 'paused' where id = '50000000-0000-4000-8000-000000000001'$$, 'admins pause a reminder');
+select lives_ok(
+  $$update public.reminders set subject = 'Changed', send_at = now() + interval '5 days', repeat_kind = 'working_days', repeat_every = 3
+    where id = '50000000-0000-4000-8000-000000000001'$$,
+  'admins edit a paused reminder');
+select throws_ok($$update public.reminders set send_at = now() - interval '2 days' where id = '50000000-0000-4000-8000-000000000001'$$,
+  'P0001', 'Choose today or a later date.', 'an edited reminder cannot move into the past');
+select lives_ok($$update public.reminders set status = 'scheduled' where id = '50000000-0000-4000-8000-000000000001'$$, 'admins resume a reminder');
+select is(
+  (select status || ' ' || subject || ' ' || repeat_kind || ' ' || repeat_every from public.reminders where id = '50000000-0000-4000-8000-000000000001'),
+  'scheduled Changed working_days 3', 'the edits are kept');
+select lives_ok($$update public.reminders set status = 'cancelled' where id = '50000000-0000-4000-8000-000000000001'$$, 'admins cancel a reminder');
 select is((select error from public.reminders where id = '50000000-0000-4000-8000-000000000001'), 'Cancelled by an admin.',
   'a cancelled reminder says who cancelled it');
 select throws_ok($$update public.reminders set status = 'scheduled' where id = '50000000-0000-4000-8000-000000000001'$$,
-  'P0001', 'Only a scheduled reminder can be cancelled.', 'a cancelled reminder stays cancelled');
-select lives_ok($$insert into public.reminders (id, document_id, business_id, send_on, recipients, subject)
-    values ('50000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000040', '10000000-0000-4000-8000-000000000001', public.sa_today() + 5, '{client@x.co.za}', 'Reminder')$$, 'another reminder can be scheduled');
+  'P0001', 'Only a scheduled or paused reminder can be changed.', 'a cancelled reminder stays cancelled');
+select lives_ok($$insert into public.reminders (id, document_id, business_id, send_at, recipients, subject)
+    values ('50000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000040', '10000000-0000-4000-8000-000000000001', now() + interval '5 days', '{client@x.co.za}', 'Reminder')$$, 'after cancelling, a new reminder can be set');
+update public.reminders set status = 'paused' where id = '50000000-0000-4000-8000-000000000002';
 insert into public.business_access (business_id, user_id)
   values ('10000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001');
 set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}';
@@ -555,85 +588,136 @@ set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000003","r
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000003';
 select is(
   (select status || ': ' || error from public.reminders where id = '50000000-0000-4000-8000-000000000002'),
-  'cancelled: Not sent: the invoice was paid.', 'paying in full cancels scheduled reminders');
-select throws_ok($$insert into public.reminders (id, document_id, business_id, send_on, recipients, subject)
-    values ('50000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000040', '10000000-0000-4000-8000-000000000001', public.sa_today() + 1, '{client@x.co.za}', 'Reminder')$$,
+  'cancelled: Not sent: the invoice was paid.', 'paying in full cancels a paused reminder too');
+select throws_ok($$insert into public.reminders (id, document_id, business_id, send_at, recipients, subject)
+    values ('50000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000040', '10000000-0000-4000-8000-000000000001', now() + interval '1 day', '{client@x.co.za}', 'Reminder')$$,
   'P0001', 'This invoice is already paid.', 'paid invoices take no reminders');
-select lives_ok($$insert into public.reminders (id, document_id, business_id, send_on, recipients, subject)
-    values ('50000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', public.sa_today() + 2, '{client@x.co.za}', 'Reminder')$$, 'an unpaid invoice takes a reminder');
+select lives_ok($$insert into public.reminders (id, document_id, business_id, send_at, recipients, subject, repeat_kind, repeat_every)
+    values ('50000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', now(), '{client@x.co.za}', 'Reminder', 'minutes', 5)$$,
+  'an unpaid invoice takes a reminder every 5 minutes (testing)');
 update public.invoice_tracking set cancelled_at = now() where document_id = '30000000-0000-4000-8000-000000000023';
 select is(
   (select status || ': ' || error from public.reminders where id = '50000000-0000-4000-8000-000000000003'),
-  'cancelled: Not sent: the invoice was cancelled.', 'cancelling the invoice cancels its reminders');
+  'cancelled: Not sent: the invoice was cancelled.', 'cancelling the invoice cancels its reminder');
 update public.invoice_tracking set cancelled_at = null where document_id = '30000000-0000-4000-8000-000000000023';
+insert into public.reminders (id, document_id, business_id, send_at, recipients, subject, rule_offset, series_id, repeat_kind, repeat_every)
+  values ('50000000-0000-4000-8000-000000000009', '30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', now() + interval '1 day', '{a@b.co}', 'R', 7, '50000000-0000-4000-8000-0000000000aa', 'working_days', 3);
+select is(
+  (select coalesce(rule_offset::text, 'manual') || ' ' || coalesce(series_id::text, 'own series') || ' ' || repeat_kind
+   from public.reminders where id = '50000000-0000-4000-8000-000000000009'),
+  'manual own series working_days', 'reminders made in the app are manual and start their own series');
+update public.reminders set status = 'cancelled' where id = '50000000-0000-4000-8000-000000000009';
+select throws_ok($$insert into public.reminders (id, document_id, business_id, send_at, recipients, subject, repeat_kind, repeat_every)
+    values ('50000000-0000-4000-8000-000000000011', '30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', now() + interval '1 day', '{client@x.co.za}', 'Reminder', 'days', 0)$$,
+  '23514', null, 'repeats are every 1 to 30');
+select throws_ok($$insert into public.reminders (id, document_id, business_id, send_at, recipients, subject, repeat_kind, repeat_every, repeat_until)
+    values ('50000000-0000-4000-8000-000000000012', '30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', now() + interval '2 days', '{client@x.co.za}', 'Reminder', 'days', 7, public.sa_today())$$,
+  '23514', null, 'a repeat cannot end before it starts');
 select throws_ok($$select public.reminder_token_ok('x')$$,
-  '42501', null, 'only the reminders function can check the daily job''s key');
+  '42501', null, 'only the reminders function can check the job''s key');
 reset role;
+insert into public.reminders (document_id, business_id, send_at, recipients, subject)
+  values ('30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', now(), '{a@b.co}', 'One');
+select throws_ok(
+  $$insert into public.reminders (document_id, business_id, send_at, recipients, subject)
+    values ('30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', now(), '{a@b.co}', 'Two')$$,
+  '23505', null, 'even the send function cannot give an invoice two active reminders');
+delete from public.reminders where subject = 'One';
 select ok(
   public.reminder_token_ok((select decrypted_secret from vault.decrypted_secrets where name = 'reminders_token'))
     and not public.reminder_token_ok('wrong'),
-  'the daily job''s key is random and checked exactly');
+  'the job''s key is random and checked exactly');
 select throws_ok($$select public.schedule_daily_reminders('http://evil.example.com')$$,
-  'P0001', 'Use the project URL, e.g. https://abcd.supabase.co', 'the daily job only calls a Supabase project');
+  'P0001', 'Use the project URL, e.g. https://abcd.supabase.co', 'the job only calls a Supabase project');
 select public.schedule_daily_reminders('https://abcd.supabase.co');
 select ok(
-  (select schedule from cron.job where jobname = 'send-due-reminders') = '0 10 * * *'
+  (select schedule from cron.job where jobname = 'send-due-reminders') = '*/5 * * * *'
     and (select command from cron.job where jobname = 'send-due-reminders')
         like '%https://abcd.supabase.co/functions/v1/send-reminders%',
-  'the daily job runs at 12:00 South African time (10:00 UTC)');
-set local role authenticated;
+  'the reminders job runs every 5 minutes');
+select ok(
+  not exists (select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'businesses' and column_name in ('auto_reminders', 'reminder_offsets')),
+  'automatic reminder rules are gone');
+select throws_ok(
+  $$insert into public.email_log (document_id, business_id, recipients, subject, status, sent_copy)
+    values ('30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', '{a@b.co}', 'S', 'sent', 'maybe')$$,
+  '23514', null, 'the email log records whether a copy was saved in Sent');
 
--- ─── Automatic reminder rules ───
-set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000003","role":"authenticated"}';
-set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000003';
-select is(
-  (select auto_reminders::text || ' ' || reminder_offsets::text from public.businesses where id = '10000000-0000-4000-8000-000000000001'),
-  'false {0,7,14}', 'automatic reminders start off, with due date, +7 and +14 days');
+-- ─── Updated invoices (versions with payments) ───
+set local role authenticated;
 set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}';
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000001';
-select throws_ok(
-  $$update public.businesses set auto_reminders = true where id = '10000000-0000-4000-8000-000000000001'$$,
-  'P0001', 'Only an admin can change automatic reminders.', 'staff cannot switch on automatic reminders');
 select lives_ok(
-  $$update public.businesses set phone = '+27 00 000 0001' where id = '10000000-0000-4000-8000-000000000001'$$,
-  'staff can still edit the rest of the profile');
-select throws_ok(
-  $$insert into public.invoice_tracking (document_id, business_id, auto_reminders_paused)
-    values ('30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', true)
-    on conflict (document_id) do update set auto_reminders_paused = true$$,
-  'P0001', 'Only an admin can pause automatic reminders.', 'staff cannot pause automatic reminders');
-set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000003","role":"authenticated"}';
-set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000003';
-select lives_ok(
-  $$update public.businesses set auto_reminders = true, reminder_offsets = '{-3,0,30}' where id = '10000000-0000-4000-8000-000000000001'$$,
-  'admins set the rules');
-select throws_ok(
-  $$update public.businesses set reminder_offsets = '{400}' where id = '10000000-0000-4000-8000-000000000001'$$,
-  '23514', null, 'rules stay within 30 days before and a year after the due date');
-select lives_ok(
-  $$update public.invoice_tracking set auto_reminders_paused = true where document_id = '30000000-0000-4000-8000-000000000023'$$,
-  'admins pause automatic reminders for one invoice');
-update public.invoice_tracking set auto_reminders_paused = false where document_id = '30000000-0000-4000-8000-000000000023';
-insert into public.reminders (id, document_id, business_id, send_on, recipients, subject, rule_offset)
-  values ('50000000-0000-4000-8000-000000000009', '30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', public.sa_today() + 1, '{a@b.co}', 'R', 7);
+  $$insert into public.invoice_versions (document_id, business_id, version, number, payments_key, paid, balance, pdf_path)
+    values ('30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', 99, 'made up', 'abcdef12', 10, 55,
+      '10000000-0000-4000-8000-000000000001/30000000-0000-4000-8000-000000000023/v1-abcdef12.pdf')$$,
+  'staff who record payments save the updated invoice');
 select is(
-  (select rule_offset from public.reminders where id = '50000000-0000-4000-8000-000000000009'),
-  null, 'reminders made in the app are never automatic ones');
-
--- ─── Repeating reminders ───
-select lives_ok($$insert into public.reminders (id, document_id, business_id, send_on, recipients, subject, repeat_kind, repeat_every, repeat_until, series_id)
-    values ('50000000-0000-4000-8000-000000000010', '30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', public.sa_today() + 1, '{a@b.co}', 'R', 'working_days', 3, public.sa_today() + 30, '50000000-0000-4000-8000-0000000000aa')$$,
-  'admins schedule a repeating reminder');
+  (select version || ' ' || (number = (select d.number from public.documents d where d.id = '30000000-0000-4000-8000-000000000023') || '-1')
+   from public.invoice_versions where document_id = '30000000-0000-4000-8000-000000000023'),
+  '1 true', 'the first update is version 1, numbered with a -1 suffix');
 select is(
-  (select repeat_kind || ' ' || repeat_every || ' ' || coalesce(series_id::text, 'no series')
-   from public.reminders where id = '50000000-0000-4000-8000-000000000010'),
-  'working_days 3 no series', 'the app cannot attach a reminder to another series');
-select throws_ok($$insert into public.reminders (id, document_id, business_id, send_on, recipients, subject, repeat_kind, repeat_every)
-    values ('50000000-0000-4000-8000-000000000011', '30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', public.sa_today() + 1, '{a@b.co}', 'R', 'days', 0)$$,
-  '23514', null, 'repeats are every 1 to 30 days');
-select throws_ok($$insert into public.reminders (id, document_id, business_id, send_on, recipients, subject, repeat_kind, repeat_every, repeat_until)
-    values ('50000000-0000-4000-8000-000000000012', '30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', public.sa_today() + 1, '{a@b.co}', 'R', 'days', 7, public.sa_today())$$,
-  '23514', null, 'a repeat cannot end before it starts');
+  (select edits from public.invoice_versions where document_id = '30000000-0000-4000-8000-000000000023'),
+  0, 'a version of an unedited invoice counts no edits');
+select throws_ok(
+  $$insert into public.invoice_versions (document_id, business_id, version, number, payments_key, paid, balance, pdf_path)
+    values ('30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', 2, 'x', 'abcdef13', 20, 45,
+      '10000000-0000-4000-8000-000000000001/30000000-0000-4000-8000-000000000023/v2-abcdef13.pdf')$$,
+  'P0001', 'This document already has an unsent version. Refresh the page and try again.',
+  'an unsent update is replaced, not added to');
+select lives_ok(
+  $$update public.invoice_versions set payments_key = '11111111', paid = 20, balance = 45,
+      pdf_path = '10000000-0000-4000-8000-000000000001/30000000-0000-4000-8000-000000000023/v1-11111111.pdf'
+    where document_id = '30000000-0000-4000-8000-000000000023'$$,
+  'the unsent update follows later payments');
+select throws_ok(
+  $$update public.invoice_versions set pdf_path = 'elsewhere.pdf' where document_id = '30000000-0000-4000-8000-000000000023'$$,
+  'P0001', 'The version’s PDF is stored in the wrong place.', 'updated PDFs stay next to their invoice');
+select is(
+  public.invoice_pdf_path_ok('10000000-0000-4000-8000-000000000001/30000000-0000-4000-8000-000000000023/v1-11111111.pdf'),
+  true, 'employees may store and read updated invoice PDFs');
+select lives_ok(
+  $$update public.invoice_versions set sent_at = '2000-01-01', paid = 999
+    where document_id = '30000000-0000-4000-8000-000000000023'$$,
+  'employees mark a version given out when they download it');
+select ok(
+  (select sent_at = now() and paid = 20 from public.invoice_versions
+   where document_id = '30000000-0000-4000-8000-000000000023'),
+  'marking it given out records only the time');
+select throws_ok(
+  $$update public.invoice_versions set paid = 1 where document_id = '30000000-0000-4000-8000-000000000023'$$,
+  'P0001', 'This version was already sent or downloaded and can’t change.', 'a sent update never changes');
+select throws_ok(
+  $$delete from public.invoice_versions where document_id = '30000000-0000-4000-8000-000000000023'$$,
+  'P0001', 'This version was already sent or downloaded and can’t be removed.', 'a sent update is kept');
+select lives_ok(
+  $$insert into public.invoice_versions (document_id, business_id, version, number, payments_key, paid, balance, pdf_path)
+    values ('30000000-0000-4000-8000-000000000023', '10000000-0000-4000-8000-000000000001', 1, 'x', '22222222', 30, 35,
+      '10000000-0000-4000-8000-000000000001/30000000-0000-4000-8000-000000000023/v2-22222222.pdf')$$,
+  'after a send, the next payment change starts the next version');
+select is(
+  (select string_agg(version::text, ',' order by version) from public.invoice_versions where document_id = '30000000-0000-4000-8000-000000000023'),
+  '1,2', 'versions count up');
+select lives_ok(
+  $$delete from public.invoice_versions where document_id = '30000000-0000-4000-8000-000000000023' and sent_at is null$$,
+  'an unsent update can be removed (its payments were deleted)');
+update public.documents set notes = 'Quote edit' where id = '30000000-0000-4000-8000-000000000003';
+select lives_ok(
+  $$insert into public.invoice_versions (document_id, business_id, version, number, payments_key, paid, balance, pdf_path, edits)
+    values ('30000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000001', 9, 'x', 'abcdef12', 0, 0,
+      '10000000-0000-4000-8000-000000000001/30000000-0000-4000-8000-000000000003/v1-abcdef12.pdf', 7)$$,
+  'an edited quotation gets versions too');
+select is(
+  (select number || ' ' || edits from public.invoice_versions where document_id = '30000000-0000-4000-8000-000000000003'),
+  'TB-QUO-0001-1 1', 'a version is numbered from its document and counts its edits');
+select is(
+  public.invoice_pdf_path_ok('10000000-0000-4000-8000-000000000001/30000000-0000-4000-8000-000000000003/v1-abcdef12.pdf'),
+  true, 'quotation PDFs can be stored');
+select throws_ok(
+  $$select pg_temp.new_doc('30000000-0000-4000-8000-000000000063', 'quotation',
+      '{"status":"issued","requested_number":"TB-QUO-0001-1"}')$$,
+  'P0001', null, 'a chosen number cannot repeat a version''s number');
 reset role;
 
 -- ─── Choosing the number ───
@@ -656,6 +740,55 @@ select throws_ok(
       '{"status":"issued","requested_number":"0015"}')$$,
   'P0001', null, 'a chosen number cannot repeat an issued one');
 reset role;
+
+-- ─── Emailed invoices of super businesses are locked ───
+select pg_temp.new_doc('30000000-0000-4000-8000-000000000064', 'invoice', '{"status":"issued"}');
+select pg_temp.new_doc('30000000-0000-4000-8000-000000000065', 'invoice', '{"status":"issued"}');
+insert into public.email_log (document_id, business_id, recipients, subject, status)
+  values ('30000000-0000-4000-8000-000000000065', '10000000-0000-4000-8000-000000000001', '{a@b.co}', 'S', 'failed');
+select is(
+  (select emailed_at from public.documents where id = '30000000-0000-4000-8000-000000000065'),
+  null, 'a failed email doesn''t mark the invoice emailed');
+insert into public.email_log (document_id, business_id, recipients, subject, status)
+  values ('30000000-0000-4000-8000-000000000064', '10000000-0000-4000-8000-000000000001', '{a@b.co}', 'S', 'sent');
+select ok(
+  (select emailed_at is not null from public.documents
+   where id = '30000000-0000-4000-8000-000000000064'),
+  'a sent email marks the invoice emailed');
+insert into public.email_log (document_id, business_id, recipients, subject, status)
+  values ('30000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000001', '{a@b.co}', 'S', 'sent');
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000003","role":"authenticated"}';
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000003';
+select throws_ok(
+  $$update public.documents set notes = 'More work' where id = '30000000-0000-4000-8000-000000000064'$$,
+  'P0001', 'This invoice was already emailed to the client, so it can’t be edited. Cancel it and issue a new invoice instead.',
+  'an emailed invoice of a super business can''t be edited');
+select lives_ok(
+  $$update public.documents set emailed_at = null where id = '30000000-0000-4000-8000-000000000064'$$,
+  'saving without changes still works');
+select isnt(
+  (select emailed_at from public.documents where id = '30000000-0000-4000-8000-000000000064'),
+  null, 'employees can''t clear the emailed mark');
+select lives_ok(
+  $$insert into public.payments (document_id, business_id, amount, paid_on, method)
+    values ('30000000-0000-4000-8000-000000000064', '10000000-0000-4000-8000-000000000001', 15, '2026-11-10', 'eft')$$,
+  'payments are still recorded on an emailed invoice');
+select lives_ok(
+  $$update public.documents set notes = 'Still editable' where id = '30000000-0000-4000-8000-000000000065'$$,
+  'an invoice that wasn''t emailed can still be edited');
+select lives_ok(
+  $$update public.documents set notes = 'Emailed quote edit' where id = '30000000-0000-4000-8000-000000000003'$$,
+  'emailed quotations can still be edited');
+reset role;
+
+-- ─── Default terms ───
+select is(
+  (select payment_terms || '|' || quotation_terms from public.businesses where id = '10000000-0000-4000-8000-000000000001'),
+  '|', 'new businesses start with empty default terms');
+select throws_ok(
+  $$update public.businesses set payment_terms = repeat('x', 1001) where id = '10000000-0000-4000-8000-000000000001'$$,
+  '23514', null, 'default terms are at most 1,000 characters');
 
 -- ─── Logo storage ───
 select is(

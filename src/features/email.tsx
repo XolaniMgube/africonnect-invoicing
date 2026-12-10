@@ -6,10 +6,11 @@ import { useData } from "@/components/provider";
 import { Badge, Button, Field, Modal } from "@/components/ui";
 import {
   amounts,
+  canEmail,
+  currentInvoice,
   isCancelled,
-  supersededBy,
-  tracksPayments,
 } from "@/domain/receivables";
+import { CcField, ccAddresses, defaultCcFor, type CcValue } from "./cc-field";
 import type { BusinessDocument, EmailLog } from "@/domain/types";
 import {
   defaultMessage,
@@ -17,6 +18,7 @@ import {
   parseRecipients,
   validateSendRequest,
 } from "../../supabase/functions/_shared/invoice-email";
+import { FormSection } from "@/components/form-layout";
 
 const STATUS: Record<EmailLog["status"], string> = {
   sent: "Sent",
@@ -30,23 +32,29 @@ const when = (iso: string) =>
     timeStyle: "short",
   }).format(new Date(iso));
 
-/** Email an issued invoice of a super business, and its email history. */
+/**
+ * Email an issued invoice or quotation of a super business, and its email
+ * history. (Quotations are only sent; reminders are for invoices.)
+ */
 export function EmailPanel({ doc }: { doc: BusinessDocument }) {
   const { db, sendInvoice, notify, backend } = useData();
   const [form, setForm] = useState<{
     to: string;
-    cc: string;
+    cc: CcValue;
     subject: string;
     message: string;
   } | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
-  if (!db || !tracksPayments(db, doc) || supersededBy(db, doc)) return null;
+  if (!db || !canEmail(db, doc)) return null;
+  const kind = doc.kind;
   const business = db.businesses.find((b) => b.id === doc.businessId)!;
   const history = db.emails
     .filter((e) => e.documentId === doc.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const cancelled = isCancelled(db, doc);
+  // With payments recorded, the updated invoice goes out (e.g. LCI-0006-1).
+  const number = currentInvoice(db, doc).number;
   const ready = !!business.emailFrom.trim();
 
   function open() {
@@ -54,15 +62,16 @@ export function EmailPanel({ doc }: { doc: BusinessDocument }) {
     setErrors([]);
     setForm({
       to: customer.email,
-      cc: "",
-      subject: defaultSubject(doc.number, business.name),
+      cc: defaultCcFor(business, customer.email),
+      subject: defaultSubject(number, business.name, kind),
       message: defaultMessage({
-        number: doc.number,
+        number,
         customerName: customer.name,
         contact: customer.contact,
         businessName: business.name,
         total: doc.totals.total,
         balance: amounts(db!, doc).balance,
+        kind,
       }),
     });
   }
@@ -72,7 +81,7 @@ export function EmailPanel({ doc }: { doc: BusinessDocument }) {
     const request = {
       documentId: doc.id,
       to: parseRecipients(form.to),
-      cc: parseRecipients(form.cc),
+      cc: ccAddresses(form.cc),
       subject: form.subject,
       message: form.message,
     };
@@ -84,12 +93,12 @@ export function EmailPanel({ doc }: { doc: BusinessDocument }) {
     setSending(false);
     if (!log) return;
     if (log.status === "failed")
-      notify(`The invoice was not sent: ${log.error}`, true);
+      notify(`The ${kind} was not sent: ${log.error}`, true);
     else {
       notify(
         log.status === "demo"
           ? "Demo only: recorded, but nothing was emailed."
-          : `Invoice sent to ${log.recipients.join(", ")}.`,
+          : `${kind === "invoice" ? "Invoice" : "Quotation"} sent to ${log.recipients.join(", ")}.`,
       );
       setForm(null);
     }
@@ -102,7 +111,7 @@ export function EmailPanel({ doc }: { doc: BusinessDocument }) {
         {!cancelled && (
           <Button disabled={!ready || business.archived} onClick={open}>
             <Send size={16} />
-            Send invoice
+            Send {kind}
           </Button>
         )}
       </div>
@@ -112,7 +121,7 @@ export function EmailPanel({ doc }: { doc: BusinessDocument }) {
           <Link href={`/businesses/${business.id}/settings`}>
             business settings
           </Link>{" "}
-          to email this invoice.
+          to email this {kind}.
         </p>
       )}
       {history.length ? (
@@ -123,10 +132,20 @@ export function EmailPanel({ doc }: { doc: BusinessDocument }) {
               <span>
                 <strong>{e.subject}</strong>
                 <small>
-                  {when(e.createdAt)} · to {e.recipients.join(", ")}
+                  {when(e.createdAt)}
+                  {e.invoiceNumber && ` · ${e.invoiceNumber}`} · to{" "}
+                  {e.recipients.join(", ")}
                   {e.cc.length > 0 && ` · cc ${e.cc.join(", ")}`}
                 </small>
                 {e.error && <small className="email-error">{e.error}</small>}
+                {e.sentCopy === "saved" && (
+                  <small className="email-copy">Copy saved in Sent</small>
+                )}
+                {e.sentCopy === "failed" && (
+                  <small className="email-copy-failed">
+                    Sent, but not copied to the Sent folder: {e.sentCopyError}
+                  </small>
+                )}
               </span>
               <Badge status={`email-${e.status}`} label={STATUS[e.status]} />
             </li>
@@ -138,9 +157,9 @@ export function EmailPanel({ doc }: { doc: BusinessDocument }) {
       <Modal
         open={!!form}
         onOpenChange={(v) => !v && setForm(null)}
-        title={`Email invoice ${doc.number}`}
-        description={`From ${business.name} <${business.emailFrom}>. Replies go to ${business.email}. The PDF is attached.`}
-        wide
+        title={`Email ${kind} ${number}`}
+        description={`From ${business.name} <${business.emailFrom}>. Replies go to ${business.email.trim() || business.emailFrom}. The PDF is attached.`}
+        medium
       >
         {form && (
           <form
@@ -149,35 +168,45 @@ export function EmailPanel({ doc }: { doc: BusinessDocument }) {
               void send();
             }}
           >
-            <div className="form-grid">
-              <Field label="To" hint="Separate several addresses with commas.">
-                <input
-                  value={form.to}
-                  onChange={(e) => setForm({ ...form, to: e.target.value })}
-                />
-              </Field>
-              <Field label="CC (optional)">
-                <input
+            <FormSection title="Recipients">
+              <div className="form-cols">
+                <Field
+                  label="To"
+                  size="md"
+                  hint="Separate several addresses with commas."
+                >
+                  <input
+                    value={form.to}
+                    onChange={(e) => setForm({ ...form, to: e.target.value })}
+                  />
+                </Field>
+                <CcField
                   value={form.cc}
-                  onChange={(e) => setForm({ ...form, cc: e.target.value })}
+                  onChange={(cc) => setForm({ ...form, cc })}
+                />
+              </div>
+            </FormSection>
+            <FormSection title="Message">
+              <Field label="Subject">
+                <input
+                  maxLength={200}
+                  value={form.subject}
+                  onChange={(e) =>
+                    setForm({ ...form, subject: e.target.value })
+                  }
                 />
               </Field>
-            </div>
-            <Field label="Subject">
-              <input
-                maxLength={200}
-                value={form.subject}
-                onChange={(e) => setForm({ ...form, subject: e.target.value })}
-              />
-            </Field>
-            <Field label="Message">
-              <textarea
-                rows={8}
-                maxLength={5000}
-                value={form.message}
-                onChange={(e) => setForm({ ...form, message: e.target.value })}
-              />
-            </Field>
+              <Field label="Message">
+                <textarea
+                  rows={8}
+                  maxLength={5000}
+                  value={form.message}
+                  onChange={(e) =>
+                    setForm({ ...form, message: e.target.value })
+                  }
+                />
+              </Field>
+            </FormSection>
             {backend === "local" && (
               <p className="email-note">
                 Browser-only demo: sending is recorded but no email is

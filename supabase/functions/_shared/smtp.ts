@@ -84,7 +84,7 @@ function displayName(name: string) {
   return text.startsWith("=?") ? text : `"${text.replace(/["\\]/g, "")}"`;
 }
 
-/** The message as sent after DATA (CRLF line endings, no final dot). */
+/** The complete message (CRLF line endings), as sent and as saved in Sent. */
 export function buildMessage(
   mail: Mail,
   options: { date?: Date; id?: string } = {},
@@ -133,9 +133,12 @@ export function buildMessage(
     );
   }
   lines.push(`--${boundary}--`, "");
-  // Lines starting with "." are doubled so they don't end the message early.
-  return lines.join("\r\n").replace(/\r\n\./g, "\r\n..");
+  return lines.join("\r\n");
 }
+
+/** For DATA: lines starting with "." are doubled so they don't end it early. */
+export const dotStuff = (message: string) =>
+  message.replace(/\r\n\./g, "\r\n..");
 
 /** Reads SMTP replies (possibly multi-line: "250-…" then "250 …"). */
 class Replies {
@@ -254,10 +257,12 @@ export async function sendMail(
     }
     await send("DATA");
     await expect([354], "Sending");
-    await t.write(encoder.encode(`${buildMessage(mail)}\r\n.\r\n`));
+    const message = buildMessage(mail);
+    await t.write(encoder.encode(`${dotStuff(message)}\r\n.\r\n`));
     const accepted = await expect([250], "Sending");
     await send("QUIT").catch(() => undefined);
-    return { response: `${accepted.code} ${accepted.text}` };
+    // The message itself, so a copy can be saved in the Sent folder.
+    return { response: `${accepted.code} ${accepted.text}`, message };
   };
   const running = run();
   // After a timeout the abandoned attempt still fails; that's expected.

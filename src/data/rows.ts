@@ -4,6 +4,7 @@
  * framework-free so it can be unit-tested and reused by the seed generator.
  */
 import { withDesignDefaults } from "../domain/templates";
+import { sendTimeOn } from "../../supabase/functions/_shared/working-days";
 import type {
   Business,
   BusinessDocument,
@@ -11,6 +12,7 @@ import type {
   EmployeeRecord,
   EmailLog,
   InvoiceTracking,
+  InvoiceVersion,
   MailSettings,
   Payment,
   Reminder,
@@ -39,13 +41,14 @@ export type BusinessRow = {
   quotation_prefix: string;
   payment_days: number;
   validity_days: number;
+  payment_terms?: string;
+  quotation_terms?: string;
   notes: string;
   tax_rate: number;
   archived: boolean;
   is_super: boolean;
   email_from: string;
-  auto_reminders?: boolean;
-  reminder_offsets?: number[];
+  default_cc?: string[];
   template: string;
   secondary_accent: string;
   signatory_name: string;
@@ -91,6 +94,10 @@ export type DocumentRow = {
   discount_amount: number;
   show_item_prices: boolean;
   requested_number?: string;
+  /** Read only: the database counts edits after issue. */
+  edits?: number;
+  /** Read only: first emailed to the client (set from the email log). */
+  emailed_at?: string | null;
   lines: BusinessDocument["lines"];
   snapshot: BusinessDocument["snapshot"];
   subtotal: number;
@@ -125,13 +132,14 @@ export const businessToRow = (b: Business): BusinessRow => ({
   quotation_prefix: b.quotationPrefix,
   payment_days: b.paymentDays,
   validity_days: b.validityDays,
+  payment_terms: b.paymentTerms,
+  quotation_terms: b.quotationTerms,
   notes: b.notes,
   tax_rate: b.taxRate,
   archived: b.archived,
   is_super: b.isSuper,
   email_from: b.emailFrom,
-  auto_reminders: b.autoReminders,
-  reminder_offsets: b.reminderOffsets,
+  default_cc: b.defaultCc,
   template: b.template,
   secondary_accent: b.secondaryAccent,
   signatory_name: b.signatoryName,
@@ -159,13 +167,14 @@ export const rowToBusiness = (r: BusinessRow): Business => ({
   quotationPrefix: s(r.quotation_prefix),
   paymentDays: n(r.payment_days),
   validityDays: n(r.validity_days),
+  paymentTerms: s(r.payment_terms),
+  quotationTerms: s(r.quotation_terms),
   notes: s(r.notes),
   taxRate: n(r.tax_rate),
   archived: Boolean(r.archived),
   isSuper: Boolean(r.is_super),
   emailFrom: s(r.email_from),
-  autoReminders: Boolean(r.auto_reminders),
-  reminderOffsets: (r.reminder_offsets ?? [0, 7, 14]).map(Number),
+  defaultCc: r.default_cc ?? [],
   ...withDesignDefaults({
     template: r.template as DocumentTemplate,
     secondaryAccent: r.secondary_accent ?? undefined,
@@ -276,6 +285,9 @@ export function rowToDocument(r: DocumentRow): BusinessDocument {
     updatedAt: s(r.updated_at),
   };
   if (r.revision_of_id) doc.revisionOfId = r.revision_of_id;
+  if (r.status === "issued" && Number(r.edits ?? 0) > 0)
+    doc.edits = Number(r.edits);
+  if (r.status === "issued" && r.emailed_at) doc.emailedAt = s(r.emailed_at);
   if (r.requested_number && r.status === "draft")
     doc.requestedNumber = r.requested_number;
   if (r.source_quotation_id) {
@@ -332,7 +344,6 @@ export type TrackingRow = {
   due_date: string | null;
   cancelled_at: string | null;
   cancel_reason: string;
-  auto_reminders_paused?: boolean;
 };
 
 export type EmailRow = {
@@ -345,6 +356,9 @@ export type EmailRow = {
   subject: string;
   status: string;
   error: string | null;
+  invoice_number?: string | null;
+  sent_copy?: string | null;
+  sent_copy_error?: string | null;
   created_at: string;
 };
 export const rowToEmail = (r: EmailRow): EmailLog => ({
@@ -357,6 +371,10 @@ export const rowToEmail = (r: EmailRow): EmailLog => ({
   subject: s(r.subject),
   status: r.status === "sent" ? "sent" : "failed",
   error: s(r.error),
+  invoiceNumber: s(r.invoice_number),
+  sentCopy:
+    r.sent_copy === "saved" || r.sent_copy === "failed" ? r.sent_copy : "",
+  sentCopyError: s(r.sent_copy_error),
   createdAt: s(r.created_at),
 });
 
@@ -365,6 +383,7 @@ export type ReminderRow = {
   document_id: string;
   business_id: string;
   send_on: string;
+  send_at?: string | null;
   recipients: string[];
   cc: string[] | null;
   subject: string;
@@ -373,7 +392,6 @@ export type ReminderRow = {
   error: string | null;
   sent_at: string | null;
   created_at: string;
-  rule_offset?: number | null;
   repeat_kind?: string | null;
   repeat_every?: number | null;
   repeat_until?: string | null;
@@ -381,6 +399,7 @@ export type ReminderRow = {
 };
 const REMINDER_STATUSES = [
   "scheduled",
+  "paused",
   "sending",
   "sent",
   "failed",
@@ -391,6 +410,10 @@ export const rowToReminder = (r: ReminderRow): Reminder => {
     id: r.id,
     documentId: r.document_id,
     businessId: r.business_id,
+    // Rows from before exact send times: the send time on their date.
+    sendAt: r.send_at
+      ? new Date(r.send_at).toISOString()
+      : sendTimeOn(s(r.send_on)),
     sendOn: s(r.send_on),
     recipients: r.recipients ?? [],
     cc: r.cc ?? [],
@@ -402,7 +425,9 @@ export const rowToReminder = (r: ReminderRow): Reminder => {
     error: s(r.error),
     createdAt: s(r.created_at),
     repeatKind:
-      r.repeat_kind === "days" || r.repeat_kind === "working_days"
+      r.repeat_kind === "days" ||
+      r.repeat_kind === "working_days" ||
+      r.repeat_kind === "minutes"
         ? r.repeat_kind
         : "none",
   };
@@ -410,9 +435,55 @@ export const rowToReminder = (r: ReminderRow): Reminder => {
   if (r.repeat_every) reminder.repeatEvery = Number(r.repeat_every);
   if (r.repeat_until) reminder.repeatUntil = r.repeat_until;
   if (r.series_id) reminder.seriesId = r.series_id;
-  if (r.rule_offset !== null && r.rule_offset !== undefined)
-    reminder.ruleOffset = Number(r.rule_offset);
   return reminder;
+};
+
+/** A reminder as written by the app (insert or edit). */
+export const reminderToRow = (r: Reminder) => ({
+  id: r.id,
+  document_id: r.documentId,
+  business_id: r.businessId,
+  send_at: r.sendAt,
+  recipients: r.recipients,
+  cc: r.cc,
+  subject: r.subject,
+  message: r.message,
+  status: r.status,
+  repeat_kind: r.repeatKind,
+  repeat_every: r.repeatKind === "none" ? null : (r.repeatEvery ?? null),
+  repeat_until: r.repeatKind === "none" ? null : (r.repeatUntil ?? null),
+});
+
+export type VersionRow = {
+  id: string;
+  document_id: string;
+  business_id: string;
+  version: number;
+  number: string;
+  payments_key: string;
+  paid: number | string;
+  balance: number | string;
+  edits?: number;
+  pdf_path: string;
+  sent_at: string | null;
+  created_at: string;
+};
+export const rowToVersion = (r: VersionRow): InvoiceVersion => {
+  const v: InvoiceVersion = {
+    id: r.id,
+    documentId: r.document_id,
+    businessId: r.business_id,
+    version: n(r.version),
+    number: s(r.number),
+    paymentsKey: s(r.payments_key),
+    paid: n(r.paid),
+    balance: n(r.balance),
+    edits: n(r.edits ?? 0),
+    pdfPath: s(r.pdf_path),
+    createdAt: s(r.created_at),
+  };
+  if (r.sent_at) v.sentAt = r.sent_at;
+  return v;
 };
 
 export type MailSettingsRow = {
@@ -457,7 +528,6 @@ export const rowToTracking = (r: TrackingRow): InvoiceTracking => {
   };
   if (r.due_date) t.dueDate = r.due_date;
   if (r.cancelled_at) t.cancelledAt = r.cancelled_at;
-  if (r.auto_reminders_paused) t.autoRemindersPaused = true;
   return t;
 };
 export const trackingToRow = (t: InvoiceTracking): TrackingRow => ({
@@ -465,7 +535,6 @@ export const trackingToRow = (t: InvoiceTracking): TrackingRow => ({
   due_date: t.dueDate ?? null,
   cancelled_at: t.cancelledAt ?? null,
   cancel_reason: t.cancelReason,
-  auto_reminders_paused: t.autoRemindersPaused ?? false,
 });
 
 export const rowToEmployee = (r: EmployeeRow): EmployeeRecord => ({
@@ -488,6 +557,7 @@ export function rowsToDatabase(rows: {
   emails?: EmailRow[];
   mailSettings?: MailSettingsRow[];
   reminders?: ReminderRow[];
+  versions?: VersionRow[];
 }): Database {
   return {
     version: 1,
@@ -501,6 +571,7 @@ export function rowsToDatabase(rows: {
     emails: (rows.emails ?? []).map(rowToEmail),
     mailSettings: (rows.mailSettings ?? []).map(rowToMailSettings),
     reminders: (rows.reminders ?? []).map(rowToReminder),
+    versions: (rows.versions ?? []).map(rowToVersion),
     businesses: rows.businesses.map(rowToBusiness),
     customers: rows.customers.map(rowToCustomer),
     items: rows.items.map(rowToItem),

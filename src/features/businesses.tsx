@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -14,7 +14,20 @@ import {
   Upload,
   Mail,
   ArrowLeft,
+  ListFilter,
+  LayoutGrid,
+  CircleCheck,
+  ArrowRight,
+  Check,
+  Trash2,
 } from "lucide-react";
+import {
+  FormSection,
+  StepNav,
+  reportInvalid,
+  type Step,
+} from "@/components/form-layout";
+import { Select } from "@/components/select";
 import { useData } from "@/components/provider";
 import {
   Button,
@@ -22,6 +35,7 @@ import {
   Empty,
   Field,
   Modal,
+  ModalClose,
   PageHeading,
   SearchBox,
   Badge,
@@ -31,12 +45,12 @@ import {
   hasVisibleUnsavedChanges,
 } from "@/components/unsaved";
 import { LOGO_MAX_BYTES } from "@/data/errors";
+import { parseRecipients } from "../../supabase/functions/_shared/invoice-email";
 import { validateBusiness } from "@/domain/businesses";
 import type { Business } from "@/domain/types";
 import { DESIGN_DEFAULTS } from "@/domain/templates";
 import { TemplateFields } from "./template-picker";
 import { MailSettingsCard } from "./mail-settings";
-import { AutoRemindersCard } from "./auto-reminders";
 import { CreateDocument, DocumentList } from "./document-list";
 export const newBusiness = (): Business => ({
   id: crypto.randomUUID(),
@@ -57,13 +71,14 @@ export const newBusiness = (): Business => ({
   archived: false,
   isSuper: false,
   emailFrom: "",
-  autoReminders: false,
-  reminderOffsets: [0, 7, 14],
+  defaultCc: [],
   taxRate: 0,
   invoicePrefix: "INV",
   quotationPrefix: "QUO",
   paymentDays: 30,
   validityDays: 14,
+  paymentTerms: "",
+  quotationTerms: "",
   notes: "",
 });
 /** "Add business" button and dialog; after saving, opens the new workspace. */
@@ -94,6 +109,7 @@ export function AddBusiness({
         title="Add a client business"
         description="Set up the business that will appear as the issuer on its documents."
         wide
+        flush
       >
         <BusinessForm
           onSaved={(saved) => {
@@ -106,8 +122,10 @@ export function AddBusiness({
   );
 }
 export function Businesses() {
-  const { db, setBusinessArchived } = useData();
+  const { db, employee, setBusinessArchived } = useData();
+  const admin = employee?.role === "admin";
   const [archiving, setArchiving] = useState(false);
+  const [remove, setRemove] = useState<Business | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("active");
   const [archive, setArchive] = useState<Business | null>(null);
@@ -120,11 +138,7 @@ export function Businesses() {
   );
   return (
     <>
-      <PageHeading
-        eyebrow="BUSINESSES YOU SUPPORT"
-        title="Client businesses"
-        description="Their identity. Their customers. A workspace for every business."
-      >
+      <PageHeading eyebrow="BUSINESSES YOU SUPPORT" title="Client businesses">
         <AddBusiness />
       </PageHeading>
       <div className="filters standalone">
@@ -133,15 +147,30 @@ export function Businesses() {
           onChange={setQuery}
           placeholder="Search business name or industry…"
         />
-        <select
+        <Select
           aria-label="Business status"
           value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        >
-          <option value="active">Active businesses</option>
-          <option value="archived">Archived businesses</option>
-          <option value="all">All businesses</option>
-        </select>
+          onChange={setFilter}
+          leadingIcon={<ListFilter size={17} />}
+          menuLabel="Filter by status"
+          options={[
+            {
+              value: "all",
+              label: "All businesses",
+              icon: <LayoutGrid size={17} />,
+            },
+            {
+              value: "active",
+              label: "Active businesses",
+              icon: <CircleCheck size={17} />,
+            },
+            {
+              value: "archived",
+              label: "Archived businesses",
+              icon: <Archive size={17} />,
+            },
+          ]}
+        />
         <span className="muted">{records.length} businesses</span>
       </div>
       <div className="business-grid">
@@ -197,6 +226,15 @@ export function Businesses() {
               >
                 {b.archived ? <RotateCcw size={18} /> : <Archive size={18} />}
               </button>
+              {admin && (
+                <button
+                  className="icon-btn"
+                  aria-label={`Delete ${b.name}`}
+                  onClick={() => setRemove(b)}
+                >
+                  <Trash2 size={18} />
+                </button>
+              )}
             </div>
           </article>
         ))}
@@ -242,9 +280,108 @@ export function Businesses() {
           </Button>
         </div>
       </Modal>
+      <DeleteBusiness business={remove} onClose={() => setRemove(null)} />
     </>
   );
 }
+/** Admin only. Typing the name guards against deleting the wrong business. */
+function DeleteBusiness({
+  business,
+  onClose,
+}: {
+  business: Business | null;
+  onClose: () => void;
+}) {
+  const { db, deleteBusiness } = useData();
+  const [typed, setTyped] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const count = (rows: { businessId: string }[] = []) =>
+    rows.filter((r) => r.businessId === business?.id).length;
+  const docs = count(db?.documents);
+  const customers = count(db?.customers);
+  const items = count(db?.items);
+  const plural = (n: number, word: string) =>
+    `${n} ${word}${n === 1 ? "" : "s"}`;
+  const matches = !!business && typed.trim() === business.name.trim();
+  return (
+    <Modal
+      open={!!business}
+      onOpenChange={() => {
+        setTyped("");
+        onClose();
+      }}
+      title="Delete business?"
+      description="This can’t be undone. Archive the business instead to keep its records."
+    >
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!business || !matches) return;
+          setDeleting(true);
+          const deleted = await deleteBusiness(
+            business.id,
+            "Business deleted.",
+          );
+          setDeleting(false);
+          if (deleted) {
+            setTyped("");
+            onClose();
+          }
+        }}
+      >
+        <p>
+          <strong>{business?.name}</strong> and its {plural(docs, "document")},{" "}
+          {plural(customers, "customer")} and {plural(items, "item")} will be
+          permanently deleted, with their payments, emails and reminders.
+        </p>
+        <Field label={`Type “${business?.name ?? ""}” to confirm`}>
+          <input
+            value={typed}
+            autoComplete="off"
+            onChange={(e) => setTyped(e.target.value)}
+          />
+        </Field>
+        <div className="dialog-actions">
+          <ModalClose>
+            <Button variant="secondary" type="button">
+              Cancel
+            </Button>
+          </ModalClose>
+          <Button
+            variant="danger"
+            type="submit"
+            disabled={!matches || deleting}
+          >
+            <Trash2 size={16} />
+            {deleting ? "Deleting…" : "Delete business"}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+const STEPS: Step[] = [
+  { title: "Business identity", description: "Company and contact details" },
+  { title: "Banking details", description: "Where clients pay" },
+  { title: "Document preferences", description: "Numbering, VAT and terms" },
+  { title: "Document design", description: "Template and colours" },
+];
+const STEP_INTROS = [
+  "This identity appears on the business’s invoices and quotations.",
+  "Use the client business’s details, not Africonnect’s.",
+  "Defaults for new invoices and quotations; each document can change them.",
+  "How this business’s invoices and quotations look. Issued documents keep the design they were issued with.",
+];
+/** Which step of the form a validation message belongs to. */
+function stepOf(problem: string): number {
+  if (/company name|contact email|business address/i.test(problem)) return 0;
+  if (/template|colour|closing message|signatory/i.test(problem)) return 3;
+  return 2;
+}
+/**
+ * The business profile. Adding a business is a four-step form in a dialog;
+ * editing one (Business settings) shows the same sections on one page.
+ */
 export function BusinessForm({
   initial,
   onSaved,
@@ -253,6 +390,7 @@ export function BusinessForm({
   onSaved?: (business: Business) => void;
 }) {
   const { db, saveBusiness, uploadLogo, notify, backend } = useData();
+  const wizard = !initial;
   // Supabase keeps a file per upload. The browser-only demo stores the image
   // itself in local storage (about 5 MB in total) and copies it into every
   // issued snapshot, so it stays small there.
@@ -267,6 +405,60 @@ export function BusinessForm({
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
+  const [step, setStep] = useState(0);
+  const [reached, setReached] = useState(0);
+  const content = useRef<HTMLDivElement>(null);
+  // Edit page: the section in view, kept in step with the side navigation.
+  const sections = useRef<(HTMLElement | null)[]>([]);
+  const jumping = useRef(false);
+  const release = useRef(0);
+  useEffect(() => {
+    if (wizard) return;
+    const follow = () => {
+      // While a clicked section scrolls into place, keep it selected.
+      if (jumping.current) {
+        window.clearTimeout(release.current);
+        release.current = window.setTimeout(() => {
+          jumping.current = false;
+          follow();
+        }, 150);
+        return;
+      }
+      const els = sections.current.filter((el) => el !== null);
+      if (!els.length) return;
+      const line = Math.min(window.innerHeight * 0.3, 160);
+      let current = 0;
+      els.forEach((el, i) => {
+        if (el.getBoundingClientRect().top <= line) current = i;
+      });
+      // The last section may be too short to reach the line.
+      if (
+        els[els.length - 1].getBoundingClientRect().bottom <= window.innerHeight
+      )
+        current = els.length - 1;
+      setStep(current);
+    };
+    window.addEventListener("scroll", follow, { capture: true, passive: true });
+    window.addEventListener("resize", follow);
+    return () => {
+      window.removeEventListener("scroll", follow, { capture: true });
+      window.removeEventListener("resize", follow);
+      window.clearTimeout(release.current);
+    };
+  }, [wizard]);
+  function jumpTo(index: number) {
+    const el = sections.current[index];
+    if (!el) return;
+    setStep(index);
+    jumping.current = true;
+    window.clearTimeout(release.current);
+    release.current = window.setTimeout(() => {
+      jumping.current = false;
+    }, 600);
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" });
+    el.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+  }
   const dirty = JSON.stringify(form) !== baseline;
   useUnsavedChanges(dirty);
   const update = (key: keyof Business, value: string | number) =>
@@ -274,13 +466,18 @@ export function BusinessForm({
   const text = (
     key: keyof Business,
     label: string,
-    required = false,
-    type = "text",
+    size: "sm" | "md" | "lg" | "full",
+    {
+      required = false,
+      type = "text",
+      placeholder,
+    }: { required?: boolean; type?: string; placeholder?: string } = {},
   ) => (
-    <Field label={label}>
+    <Field label={label} size={size}>
       <input
         type={type}
         required={required}
+        placeholder={placeholder}
         value={String(form[key])}
         onChange={(e) => update(key, e.target.value)}
       />
@@ -316,68 +513,68 @@ export function BusinessForm({
       setBusy(false);
     }
   }
-  return (
-    <form
-      data-unsaved={dirty}
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (saving) return;
-        const problems = validateBusiness({ ...form, name: form.name.trim() });
-        setErrors(problems);
-        if (problems.length) return;
-        setSaving(true);
-        const saved = await saveBusiness(
-          {
-            ...form,
-            name: form.name.trim(),
-            // Archive status is managed from the business list, never by this form.
-            archived:
-              db?.businesses.find((b) => b.id === form.id)?.archived ?? false,
-            // Likewise super-business status and automatic reminders, which
-            // only Admins change (elsewhere).
-            isSuper:
-              db?.businesses.find((b) => b.id === form.id)?.isSuper ?? false,
-            autoReminders:
-              db?.businesses.find((b) => b.id === form.id)?.autoReminders ??
-              false,
-            reminderOffsets: db?.businesses.find((b) => b.id === form.id)
-              ?.reminderOffsets ?? [0, 7, 14],
-          },
-          initial ? "Business profile saved." : "Client business added.",
-        );
-        setSaving(false);
-        if (saved) {
-          setBaseline(JSON.stringify(form));
-          onSaved?.(saved);
-        }
-      }}
-    >
-      <div className="form-section">
-        <h3>Business identity</h3>
-        <p>
-          This identity will appear on the business’s invoices and quotations.
-        </p>
-        <div className="logo-upload">
-          <BusinessMark business={form} />
-          <div>
-            <label className="btn secondary">
-              <Upload size={16} />
-              {busy
-                ? backend === "supabase"
-                  ? "Uploading…"
-                  : "Reading image…"
-                : "Upload logo"}
-              <input
-                className="sr-only"
-                type="file"
-                accept="image/png,image/jpeg"
-                aria-label="Upload business logo"
-                disabled={busy}
-                onChange={(e) => void upload(e.target.files?.[0])}
-              />
-            </label>
-            <small>PNG or JPEG · up to {logoLimit.label} · 2,000 px max</small>
-          </div>
+  /** The business as it will be saved: trimmed name, cleaned CC list. */
+  function cleaned(): Business {
+    // The two Default CC boxes may hold blanks while editing.
+    return {
+      ...form,
+      name: form.name.trim(),
+      defaultCc: parseRecipients(form.defaultCc.join(",")),
+    };
+  }
+  function goTo(next: number) {
+    setErrors([]);
+    setStep(next);
+    setReached((r) => Math.max(r, next));
+    content.current?.scrollTo({ top: 0 });
+  }
+  /** Checks the current step, then moves on. */
+  function next() {
+    if (reportInvalid(content.current)) return;
+    const problems = validateBusiness(cleaned()).filter(
+      (p) => stepOf(p) === step,
+    );
+    setErrors(problems);
+    if (!problems.length) goTo(step + 1);
+  }
+  async function save() {
+    if (saving) return;
+    const business = cleaned();
+    const problems = validateBusiness(business);
+    setErrors(problems);
+    if (problems.length) {
+      if (wizard) setStep(Math.min(...problems.map(stepOf)));
+      return;
+    }
+    setSaving(true);
+    const saved = await saveBusiness(
+      {
+        ...business,
+        // Archive status is managed from the business list, never by this form.
+        archived:
+          db?.businesses.find((b) => b.id === form.id)?.archived ?? false,
+        // Likewise super-business status, which only Admins change
+        // (on the Users & access page).
+        isSuper: db?.businesses.find((b) => b.id === form.id)?.isSuper ?? false,
+      },
+      initial ? "Business profile saved." : "Client business added.",
+    );
+    setSaving(false);
+    if (saved) {
+      setBaseline(JSON.stringify(form));
+      onSaved?.(saved);
+    }
+  }
+
+  const identity = (
+    <>
+      <div className="logo-upload">
+        <BusinessMark business={form} />
+        <div>
+          <strong>Business logo</strong>
+          <small>PNG or JPEG · up to {logoLimit.label} · 2,000 px max</small>
+        </div>
+        <div className="logo-actions">
           {form.logo && (
             <Button
               type="button"
@@ -387,46 +584,87 @@ export function BusinessForm({
               Remove
             </Button>
           )}
-        </div>
-        <div className="form-grid">
-          {text("name", "Trading / company name", true)}
-          {text("industry", "Industry")}
-          {text("email", "Contact email", true, "email")}
-          {text("phone", "Phone")}
-          {text("website", "Website")}
-          {text("registration", "Business Registration Number")}
-          {text("vat", "VAT registration number")}
-        </div>
-        <Field label="Business address">
-          <textarea
-            required
-            rows={3}
-            value={form.address}
-            onChange={(e) => update("address", e.target.value)}
-          />
-        </Field>
-      </div>
-      <div className="form-section">
-        <h3>Banking details</h3>
-        <p>Use the client business’s details, not Africonnect’s.</p>
-        <div className="form-grid">
-          {text("bank", "Bank name")}
-          {text("accountName", "Account holder")}
-          {text("accountNumber", "Account number")}
-          {text("branch", "Branch code")}
+          <label className="btn secondary">
+            <Upload size={16} />
+            {busy
+              ? backend === "supabase"
+                ? "Uploading…"
+                : "Reading image…"
+              : "Upload logo"}
+            <input
+              className="sr-only"
+              type="file"
+              accept="image/png,image/jpeg"
+              aria-label="Upload business logo"
+              disabled={busy}
+              onChange={(e) => void upload(e.target.files?.[0])}
+            />
+          </label>
         </div>
       </div>
-      <div className="form-section">
-        <h3>Document preferences</h3>
-        <div className="form-grid">
-          {text("invoicePrefix", "Invoice prefix")}
-          {text("quotationPrefix", "Quotation prefix")}
-          <p className="form-hint">
-            Leave a prefix empty if this business numbers its documents without
-            one (0001 instead of INV-0001). Each new document continues from the
-            highest issued number used so far. Drafts do not reserve numbers.
-          </p>
-          <Field label="Quotation validity (days)">
+      <FormSection title="Company">
+        <div className="form-cols">
+          {text("name", "Trading / company name", "lg", {
+            required: true,
+            placeholder: "e.g. Glen Zamba Construction",
+          })}
+          {text("industry", "Industry", "sm", {
+            placeholder: "e.g. Construction",
+          })}
+          {text("registration", "Business Registration Number", "md", {
+            placeholder: "e.g. 2026/123456/07",
+          })}
+          {text("vat", "VAT registration number", "md", {
+            placeholder: "e.g. 4123456789",
+          })}
+        </div>
+      </FormSection>
+      <FormSection title="Contact">
+        <div className="form-cols">
+          {text("email", "Contact email", "md", {
+            type: "email",
+            placeholder: "info@company.co.za",
+          })}
+          {text("phone", "Phone", "md", { placeholder: "+27 00 000 0000" })}
+          {text("website", "Website", "md", {
+            placeholder: "www.company.co.za",
+          })}
+          <Field label="Business address" size="full">
+            <textarea
+              rows={3}
+              placeholder="Street, suburb, city and postal code"
+              value={form.address}
+              onChange={(e) => update("address", e.target.value)}
+            />
+          </Field>
+        </div>
+      </FormSection>
+    </>
+  );
+  const banking = (
+    <FormSection>
+      <div className="form-cols">
+        {text("bank", "Bank name", "md", { placeholder: "e.g. FNB" })}
+        {text("accountName", "Account holder", "md")}
+        {text("accountNumber", "Account number", "md")}
+        {text("branch", "Branch code", "sm")}
+      </div>
+    </FormSection>
+  );
+  const preferences = (
+    <>
+      <FormSection
+        title="Numbering"
+        description="Leave a prefix empty if this business numbers its documents without one (0001 instead of INV-0001). Each new document continues from the highest issued number used so far. Drafts do not reserve numbers."
+      >
+        <div className="form-cols">
+          {text("invoicePrefix", "Invoice prefix", "sm")}
+          {text("quotationPrefix", "Quotation prefix", "sm")}
+        </div>
+      </FormSection>
+      <FormSection title="Payment and VAT">
+        <div className="form-cols">
+          <Field label="Quotation validity (days)" size="sm">
             <input
               type="number"
               required
@@ -436,35 +674,23 @@ export function BusinessForm({
               onChange={(e) => update("validityDays", Number(e.target.value))}
             />
           </Field>
-          {form.isSuper && (
-            <Field
-              label="Send invoices from"
-              hint="The mailbox invoices are sent from, e.g. info@africonnectsolutions.co.za. Use the same mailbox under Email sending below. Replies go to the contact email."
-            >
-              <input
-                type="email"
-                value={form.emailFrom}
-                onChange={(e) => update("emailFrom", e.target.value.trim())}
-              />
-            </Field>
-          )}
-          {form.isSuper && (
-            <Field
-              label="Payment period (days)"
-              hint="Sets each new invoice’s due date, used for Overdue and reminders. Not printed."
-            >
-              <input
-                type="number"
-                required
-                min="0"
-                max="365"
-                value={form.paymentDays}
-                onChange={(e) => update("paymentDays", Number(e.target.value))}
-              />
-            </Field>
-          )}
+          <Field
+            label="Payment period (days)"
+            size="sm"
+            hint="Sets each new invoice’s due date (printed on the invoice, and changeable on it)."
+          >
+            <input
+              type="number"
+              required
+              min="0"
+              max="365"
+              value={form.paymentDays}
+              onChange={(e) => update("paymentDays", Number(e.target.value))}
+            />
+          </Field>
           <Field
             label="Default VAT rate (%)"
+            size="sm"
             hint="Set to 0 for a business that does not charge VAT."
           >
             <input
@@ -478,34 +704,201 @@ export function BusinessForm({
             />
           </Field>
         </div>
-        <Field label="Default document notes">
-          <textarea
-            rows={3}
-            value={form.notes}
-            onChange={(e) => update("notes", e.target.value)}
-          />
-        </Field>
-      </div>
-      <TemplateFields form={form} update={update} />
-      {errors.length > 0 && (
-        <div className="form-error" role="alert">
-          <strong>Please check these details</strong>
-          <ul>
-            {errors.map((error) => (
-              <li key={error}>{error}</li>
+      </FormSection>
+      {form.isSuper && (
+        <FormSection title="Emailing">
+          <div className="form-cols">
+            <Field
+              label="Send invoices from"
+              size="lg"
+              hint="The mailbox invoices are sent from, e.g. info@africonnectsolutions.co.za. Use the same mailbox under Email sending below. Replies go to the contact email, or to this mailbox if there isn’t one."
+            >
+              <input
+                type="email"
+                value={form.emailFrom}
+                onChange={(e) => update("emailFrom", e.target.value.trim())}
+              />
+            </Field>
+            {[0, 1].map((slot) => (
+              <Field
+                key={slot}
+                size="md"
+                label={`Default CC ${slot + 1} (optional)`}
+                hint={
+                  slot === 0
+                    ? "Copied on every emailed invoice and reminder. It can be removed when sending."
+                    : undefined
+                }
+              >
+                <input
+                  type="email"
+                  value={form.defaultCc[slot] ?? ""}
+                  onChange={(e) =>
+                    setForm((f) => {
+                      const cc = [f.defaultCc[0] ?? "", f.defaultCc[1] ?? ""];
+                      cc[slot] = e.target.value.trim();
+                      // Trailing blanks dropped, so clearing a box isn't a change.
+                      while (cc.length && !cc[cc.length - 1]) cc.pop();
+                      return { ...f, defaultCc: cc };
+                    })
+                  }
+                />
+              </Field>
             ))}
-          </ul>
-        </div>
+          </div>
+        </FormSection>
       )}
-      <div className="form-footer">
-        <span className="muted">
-          {dirty ? "You have unsaved changes" : "Profile details"}
-        </span>
-        <Button type="submit" disabled={busy || saving}>
-          {saving ? "Saving…" : "Save business"}
-        </Button>
-      </div>
-    </form>
+      <FormSection title="Default terms and notes">
+        <div className="form-cols">
+          <Field
+            label="Default payment terms"
+            size="md"
+            hint="Pre-filled on new invoices, e.g. “Payment within 30 days.” Leave empty for none."
+          >
+            <textarea
+              rows={3}
+              maxLength={1000}
+              value={form.paymentTerms}
+              onChange={(e) => update("paymentTerms", e.target.value)}
+            />
+          </Field>
+          <Field
+            label="Default quotation terms"
+            size="md"
+            hint="Pre-filled on new quotations, e.g. “Quotation valid for 14 days.” Leave empty for none."
+          >
+            <textarea
+              rows={3}
+              maxLength={1000}
+              value={form.quotationTerms}
+              onChange={(e) => update("quotationTerms", e.target.value)}
+            />
+          </Field>
+          <Field
+            label="Default document notes"
+            size="full"
+            hint="Pre-filled on new invoices and quotations. Leave empty for none."
+          >
+            <textarea
+              rows={3}
+              value={form.notes}
+              onChange={(e) => update("notes", e.target.value)}
+            />
+          </Field>
+        </div>
+      </FormSection>
+    </>
+  );
+  const design = <TemplateFields form={form} update={update} />;
+  const parts = [identity, banking, preferences, design];
+  const problems = errors.length > 0 && (
+    <div className="form-error" role="alert">
+      <strong>Please check these details</strong>
+      <ul>
+        {errors.map((error) => (
+          <li key={error}>{error}</li>
+        ))}
+      </ul>
+    </div>
+  );
+
+  if (wizard) {
+    const last = step === STEPS.length - 1;
+    return (
+      <form
+        className="wizard"
+        data-unsaved={dirty}
+        onSubmit={(e) => {
+          e.preventDefault();
+          // Enter in a field moves on, like Continue; only the last step saves.
+          if (last) void save();
+          else next();
+        }}
+      >
+        <StepNav
+          steps={STEPS}
+          current={step}
+          reached={reached}
+          done={(i) => i < reached}
+          onSelect={goTo}
+        />
+        <div className="wizard-content" ref={content}>
+          <header className="wizard-head">
+            <h3>{STEPS[step].title}</h3>
+            <p>{STEP_INTROS[step]}</p>
+          </header>
+          {parts[step]}
+          {problems}
+        </div>
+        <div className="wizard-footer">
+          {step === 0 ? (
+            <ModalClose>
+              <Button type="button" variant="secondary">
+                Cancel
+              </Button>
+            </ModalClose>
+          ) : (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => goTo(step - 1)}
+            >
+              <ArrowLeft size={16} />
+              Back
+            </Button>
+          )}
+          {last ? (
+            <Button type="submit" disabled={busy || saving}>
+              <Check size={16} />
+              {saving ? "Saving…" : "Save business"}
+            </Button>
+          ) : (
+            <Button type="submit" disabled={busy}>
+              Continue
+              <ArrowRight size={16} />
+            </Button>
+          )}
+        </div>
+      </form>
+    );
+  }
+  return (
+    <div className="settings-layout">
+      <form
+        className="card settings-card business-form"
+        data-unsaved={dirty}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        {STEPS.map((s, i) => (
+          <div
+            className="form-part"
+            key={s.title}
+            ref={(el) => {
+              sections.current[i] = el;
+            }}
+          >
+            <header className="form-part-head">
+              <h2 tabIndex={-1}>{s.title}</h2>
+              <p>{STEP_INTROS[i]}</p>
+            </header>
+            {parts[i]}
+          </div>
+        ))}
+        {problems}
+        <div className="form-footer sticky-footer">
+          <span className="muted">
+            {dirty ? "You have unsaved changes" : "Profile details"}
+          </span>
+          <Button type="submit" disabled={busy || saving}>
+            {saving ? "Saving…" : "Save business"}
+          </Button>
+        </div>
+      </form>
+      <StepNav page steps={STEPS} current={step} onSelect={jumpTo} />
+    </div>
   );
 }
 export function BusinessWorkspace() {
@@ -528,7 +921,6 @@ export function BusinessWorkspace() {
       <PageHeading
         eyebrow={`${b.industry.toUpperCase()}${b.isSuper ? `${b.industry ? " · " : ""}SUPER BUSINESS` : ""}`}
         title={b.name}
-        description="Manage this business’s customers, services and documents."
       >
         <Link href={`/businesses/${b.id}/settings`} className="btn secondary">
           <Settings2 size={17} />
@@ -584,20 +976,14 @@ export function BusinessSettings() {
         <ArrowLeft size={16} />
         Business workspace
       </Link>
-      <PageHeading
-        title="Business settings"
-        description="Update the identity and defaults used for new documents."
-      />
+      <PageHeading title="Business settings" />
       <div className="info-note">
         <Building2 size={20} />
         Issued documents retain their original details when this profile
         changes.
       </div>
-      <div className="card settings-card">
-        <BusinessForm key={`${b.id}-${b.archived}`} initial={b} />
-      </div>
+      <BusinessForm key={`${b.id}-${b.archived}`} initial={b} />
       <MailSettingsCard key={`mail-${b.id}`} business={b} />
-      <AutoRemindersCard key={`auto-${b.id}`} business={b} />
     </>
   );
 }

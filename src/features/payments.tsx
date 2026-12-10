@@ -1,8 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Ban, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useData } from "@/components/provider";
 import { Badge, Button, Field, Modal } from "@/components/ui";
+import { Select } from "@/components/select";
+import { DatePicker } from "@/components/date-picker";
 import { dateLabel, money, today } from "@/domain/documents";
 import {
   PAYMENT_METHODS,
@@ -14,6 +16,7 @@ import {
   paymentsOf,
   supersededBy,
   tracksPayments,
+  planVersion,
 } from "@/domain/receivables";
 import type { BusinessDocument, Database, PaymentMethod } from "@/domain/types";
 
@@ -37,9 +40,31 @@ const methodLabel = (id: PaymentMethod) =>
  * business. Nothing here changes the invoice itself or its PDF.
  */
 export function PaymentsPanel({ doc }: { doc: BusinessDocument }) {
-  const { db, recordPayment, deletePayment, setDueDate, setInvoiceCancelled } =
-    useData();
+  const {
+    db,
+    recordPayment,
+    deletePayment,
+    setDueDate,
+    setInvoiceCancelled,
+    syncInvoiceVersion,
+  } = useData();
   const [busy, setBusy] = useState(false);
+  // The document's version (edits, payments and balance) is saved after
+  // every change; if that didn't happen (an error, or changes made before
+  // versions existed), it's saved when the document is opened.
+  const plan = db ? planVersion(db, doc) : { action: "none" as const };
+  const pending =
+    plan.action === "none"
+      ? ""
+      : plan.action === "remove"
+        ? `remove:${plan.id}`
+        : `${plan.action}:${plan.paymentsKey}:${plan.edits}`;
+  const tried = useRef("");
+  useEffect(() => {
+    if (!pending || busy || tried.current === pending) return;
+    tried.current = pending;
+    void syncInvoiceVersion(doc.id);
+  }, [pending, busy, doc.id, syncInvoiceVersion]);
   const [due, setDue] = useState("");
   const [form, setForm] = useState<{
     amount: string;
@@ -124,14 +149,13 @@ export function PaymentsPanel({ doc }: { doc: BusinessDocument }) {
           >
             <Field
               label="Due date"
-              hint="Used for Overdue and reminders. Not printed on the invoice."
+              hint="Used for Overdue and reminders. The invoice keeps the due date it was issued with."
             >
-              <input
-                type="date"
+              <DatePicker
                 min={doc.date}
                 value={due || dueDate}
                 disabled={locked}
-                onChange={(e) => setDue(e.target.value)}
+                onChange={setDue}
               />
             </Field>
             {due && due !== dueDate && (
@@ -217,30 +241,24 @@ export function PaymentsPanel({ doc }: { doc: BusinessDocument }) {
                 />
               </Field>
               <Field label="Date received">
-                <input
-                  type="date"
+                <DatePicker
                   required
                   max={today()}
                   value={form.paidOn}
-                  onChange={(e) => setForm({ ...form, paidOn: e.target.value })}
+                  onChange={(paidOn) => setForm({ ...form, paidOn })}
                 />
               </Field>
               <Field label="Method">
-                <select
+                <Select
                   value={form.method}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      method: e.target.value as PaymentMethod,
-                    })
+                  onChange={(method) =>
+                    setForm({ ...form, method: method as PaymentMethod })
                   }
-                >
-                  {PAYMENT_METHODS.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
+                  options={PAYMENT_METHODS.map((m) => ({
+                    value: m.id,
+                    label: m.label,
+                  }))}
+                />
               </Field>
               <Field label="Reference (optional)">
                 <input

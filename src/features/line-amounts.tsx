@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Field } from "@/components/ui";
+import { Select } from "@/components/select";
 import { cents } from "@/domain/documents";
 import { units, type LineItem } from "@/domain/types";
 
@@ -63,14 +64,11 @@ export function LineAmounts({
         />
       </Field>
       <Field label="Unit">
-        <select
+        <Select
           value={line.unit}
-          onChange={(e) => onChange({ unit: e.target.value })}
-        >
-          {units.map((u) => (
-            <option key={u}>{u}</option>
-          ))}
-        </select>
+          onChange={(unit) => onChange({ unit })}
+          options={units.map((u) => ({ value: u, label: u }))}
+        />
       </Field>
       <Field label="Unit price (R)">
         <input

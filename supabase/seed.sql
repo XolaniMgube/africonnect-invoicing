@@ -34,12 +34,7 @@ select * from jsonb_populate_recordset(null::public.businesses, $seed$
   "archived": false,
   "is_super": false,
   "email_from": "",
-  "auto_reminders": false,
-  "reminder_offsets": [
-   0,
-   7,
-   14
-  ],
+  "default_cc": [],
   "template": "classic",
   "secondary_accent": "#C9A45C",
   "signatory_name": "",
@@ -73,12 +68,7 @@ select * from jsonb_populate_recordset(null::public.businesses, $seed$
   "archived": false,
   "is_super": false,
   "email_from": "",
-  "auto_reminders": false,
-  "reminder_offsets": [
-   0,
-   7,
-   14
-  ],
+  "default_cc": [],
   "template": "classic",
   "secondary_accent": "#C9A45C",
   "signatory_name": "",
@@ -112,12 +102,7 @@ select * from jsonb_populate_recordset(null::public.businesses, $seed$
   "archived": false,
   "is_super": false,
   "email_from": "",
-  "auto_reminders": false,
-  "reminder_offsets": [
-   0,
-   7,
-   14
-  ],
+  "default_cc": [],
   "template": "classic",
   "secondary_accent": "#C9A45C",
   "signatory_name": "",
@@ -151,12 +136,7 @@ select * from jsonb_populate_recordset(null::public.businesses, $seed$
   "archived": false,
   "is_super": false,
   "email_from": "",
-  "auto_reminders": false,
-  "reminder_offsets": [
-   0,
-   7,
-   14
-  ],
+  "default_cc": [],
   "template": "classic",
   "secondary_accent": "#C9A45C",
   "signatory_name": "",
@@ -375,7 +355,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "number": "GZ-INV-0001",
   "status": "issued",
   "document_date": "2026-11-04",
-  "end_date": "2026-12-04",
+  "end_date": "2099-12-04",
   "terms": "Payment within 30 days.",
   "notes": "Thank you for choosing us. All details in this example are fictional.",
   "tax_rate": 15,
@@ -430,12 +410,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."
@@ -472,7 +447,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "number": "",
   "status": "draft",
   "document_date": "2026-11-03",
-  "end_date": "2026-12-04",
+  "end_date": "2099-12-04",
   "terms": "Payment within 30 days.",
   "notes": "Thank you for choosing us. All details in this example are fictional.",
   "tax_rate": 15,
@@ -527,12 +502,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."
@@ -569,7 +539,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "number": "GZ-INV-0003",
   "status": "issued",
   "document_date": "2026-11-02",
-  "end_date": "2026-12-04",
+  "end_date": "2099-12-04",
   "terms": "Payment within 30 days.",
   "notes": "Thank you for choosing us. All details in this example are fictional.",
   "tax_rate": 15,
@@ -858,12 +828,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."
@@ -955,12 +920,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."
@@ -1052,12 +1012,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."
@@ -1094,7 +1049,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "number": "GG-INV-0001",
   "status": "issued",
   "document_date": "2026-11-04",
-  "end_date": "2026-12-04",
+  "end_date": "2099-12-04",
   "terms": "Payment within 30 days.",
   "notes": "Thank you for choosing us. All details in this example are fictional.",
   "tax_rate": 0,
@@ -1149,12 +1104,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."
@@ -1191,7 +1141,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "number": "",
   "status": "draft",
   "document_date": "2026-11-03",
-  "end_date": "2026-12-04",
+  "end_date": "2099-12-04",
   "terms": "Payment within 30 days.",
   "notes": "Thank you for choosing us. All details in this example are fictional.",
   "tax_rate": 0,
@@ -1246,12 +1196,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."
@@ -1288,7 +1233,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "number": "GG-INV-0003",
   "status": "issued",
   "document_date": "2026-11-02",
-  "end_date": "2026-12-04",
+  "end_date": "2099-12-04",
   "terms": "Payment within 30 days.",
   "notes": "Thank you for choosing us. All details in this example are fictional.",
   "tax_rate": 0,
@@ -1343,12 +1288,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."
@@ -1440,12 +1380,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."
@@ -1537,12 +1472,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."
@@ -1579,7 +1509,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "number": "NC-INV-0001",
   "status": "issued",
   "document_date": "2026-11-04",
-  "end_date": "2026-12-04",
+  "end_date": "2099-12-04",
   "terms": "Payment within 30 days.",
   "notes": "Thank you for choosing us. All details in this example are fictional.",
   "tax_rate": 15,
@@ -1634,12 +1564,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."
@@ -1676,7 +1601,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "number": "",
   "status": "draft",
   "document_date": "2026-11-03",
-  "end_date": "2026-12-04",
+  "end_date": "2099-12-04",
   "terms": "Payment within 30 days.",
   "notes": "Thank you for choosing us. All details in this example are fictional.",
   "tax_rate": 15,
@@ -1731,12 +1656,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."
@@ -1773,7 +1693,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
   "number": "NC-INV-0003",
   "status": "issued",
   "document_date": "2026-11-02",
-  "end_date": "2026-12-04",
+  "end_date": "2099-12-04",
   "terms": "Payment within 30 days.",
   "notes": "Thank you for choosing us. All details in this example are fictional.",
   "tax_rate": 15,
@@ -1828,12 +1748,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."
@@ -1925,12 +1840,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."
@@ -2022,12 +1932,7 @@ select * from jsonb_populate_recordset(null::public.documents, $seed$
     "archived": false,
     "isSuper": false,
     "emailFrom": "",
-    "autoReminders": false,
-    "reminderOffsets": [
-     0,
-     7,
-     14
-    ],
+    "defaultCc": [],
     "paymentDays": 30,
     "validityDays": 14,
     "notes": "Thank you for choosing us. All details in this example are fictional."

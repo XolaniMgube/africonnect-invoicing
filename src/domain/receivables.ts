@@ -8,19 +8,24 @@ import type {
   BusinessDocument,
   Database,
   InvoiceTracking,
+  InvoiceVersion,
   Payment,
   PaymentMethod,
   Reminder,
 } from "./types";
-import { cents, today } from "./documents";
+import { cents, today, wasEmailed } from "./documents";
 import {
+  paymentsKey,
   validateSendRequest,
   type SendRequest,
 } from "../../supabase/functions/_shared/invoice-email";
 import { validateMailSettings } from "../../supabase/functions/_shared/smtp";
 import {
   MAX_REPEAT_EVERY,
-  nextReminderDate,
+  nextSendAt,
+  resumeSendAt,
+  saDateOf,
+  type RepeatKind,
 } from "../../supabase/functions/_shared/working-days";
 
 export type InvoiceStatus =
@@ -31,7 +36,8 @@ export type InvoiceStatus =
   | "unpaid"
   | "partial"
   | "paid"
-  | "overdue";
+  | "overdue"
+  | "emailed";
 
 export const STATUS_LABELS: Record<InvoiceStatus, string> = {
   draft: "Draft",
@@ -42,6 +48,7 @@ export const STATUS_LABELS: Record<InvoiceStatus, string> = {
   partial: "Partially paid",
   paid: "Paid",
   overdue: "Overdue",
+  emailed: "Emailed",
 };
 
 export const PAYMENT_METHODS: { id: PaymentMethod; label: string }[] = [
@@ -100,10 +107,15 @@ export function invoiceStatus(
 ): InvoiceStatus {
   if (doc.status === "draft") return "draft";
   if (supersededBy(db, doc)) return "superseded";
+  // "Issued" means not sent to the client yet.
+  const emailed = wasEmailed(db, doc);
+  if (doc.kind === "quotation") return emailed ? "emailed" : "issued";
   if (!tracksPayments(db, doc)) return "issued";
   if (isCancelled(db, doc)) return "cancelled";
   const { paid, balance } = amounts(db, doc);
-  if (balance === 0) return "paid";
+  // Money received counts even before the invoice was emailed.
+  if (balance === 0 && (paid > 0 || emailed)) return "paid";
+  if (!emailed) return paid > 0 ? "partial" : "issued";
   if (dueDateOf(db, doc) < on) return "overdue";
   return paid > 0 ? "partial" : "unpaid";
 }
@@ -236,21 +248,27 @@ export function restoreInvoice(db: Database, documentId: string): Database {
   return track(db, documentId, { cancelledAt: undefined, cancelReason: "" });
 }
 
-/** An invoice with payments can't be revised: they'd be left on the old one. */
-export function revisionBlocked(db: Database, doc: BusinessDocument) {
-  return paymentsOf(db, doc).length
-    ? "This invoice has payments recorded. Delete them before editing it."
-    : "";
+/** Throws unless this invoice may be emailed with this request. */
+/** Issued invoices and quotations of super businesses can be emailed. */
+export function canEmail(db: Database, doc: BusinessDocument) {
+  return (
+    doc.status === "issued" &&
+    !!db.businesses.find((b) => b.id === doc.businessId)?.isSuper &&
+    !supersededBy(db, doc)
+  );
 }
 
-/** Throws unless this invoice may be emailed with this request. */
 export function checkSend(db: Database, request: SendRequest) {
-  const doc = requireOpen(
-    db,
-    db.documents.find((d) => d.id === request.documentId),
-  );
-  if (isCancelled(db, doc)) throw new Error("This invoice is cancelled.");
+  const doc = db.documents.find((d) => d.id === request.documentId);
+  if (!doc) throw new Error("This document no longer exists.");
+  if (!canEmail(db, doc))
+    throw new Error(
+      "Only issued invoices and quotations of super businesses can be emailed.",
+    );
   const business = db.businesses.find((b) => b.id === doc.businessId)!;
+  if (business.archived)
+    throw new Error("Restore this business before sending.");
+  if (isCancelled(db, doc)) throw new Error("This invoice is cancelled.");
   if (!business.emailFrom.trim())
     throw new Error(
       `Set “Send invoices from” in ${business.name}’s business settings first.`,
@@ -290,15 +308,52 @@ export const saToday = () =>
 
 export const REMINDER_LABELS: Record<Reminder["status"], string> = {
   scheduled: "Scheduled",
+  paused: "Paused",
   sending: "Sending",
   sent: "Sent",
   failed: "Failed",
   cancelled: "Cancelled",
 };
 
+/** The repeat choices offered when setting a reminder. */
+export const REPEAT_CHOICES: {
+  value: string;
+  label: string;
+  kind: RepeatKind;
+  every?: number;
+}[] = [
+  { value: "none", label: "No repeat", kind: "none" },
+  {
+    value: "minutes:5",
+    label: "Every 5 minutes (testing)",
+    kind: "minutes",
+    every: 5,
+  },
+  ...[3, 5, 7].map((every) => ({
+    value: `working_days:${every}`,
+    label: `Every ${every} working days`,
+    kind: "working_days" as const,
+    every,
+  })),
+];
+
+export const repeatValue = (kind: RepeatKind, every?: number) =>
+  kind === "none" ? "none" : `${kind}:${every}`;
+
+const ACTIVE: Reminder["status"][] = ["scheduled", "paused", "sending"];
+
+/** The invoice's one active reminder (scheduled, paused or being sent). */
+export const activeReminder = (db: Database, doc: BusinessDocument) =>
+  db.reminders.find(
+    (r) => r.documentId === doc.id && ACTIVE.includes(r.status),
+  );
+
+/** Whether the invoice has been emailed: reminders are set after that. */
+export { wasEmailed };
+
 /**
- * Cancels an invoice's scheduled reminders once it's paid in full or
- * cancelled (the database does the same).
+ * Cancels an invoice's scheduled or paused reminder once it's paid in full
+ * or cancelled (the database does the same).
  */
 export function settleReminders(db: Database, documentId: string): Database {
   const doc = db.documents.find((d) => d.id === documentId);
@@ -312,7 +367,8 @@ export function settleReminders(db: Database, documentId: string): Database {
   return {
     ...db,
     reminders: db.reminders.map((r) =>
-      r.documentId === documentId && r.status === "scheduled"
+      r.documentId === documentId &&
+      (r.status === "scheduled" || r.status === "paused")
         ? { ...r, status: "cancelled", error: reason }
         : r,
     ),
@@ -323,21 +379,41 @@ export type ReminderInput = Pick<
   Reminder,
   | "id"
   | "documentId"
-  | "sendOn"
+  | "sendAt"
   | "recipients"
   | "cc"
   | "subject"
   | "message"
   | "repeatKind"
   | "repeatEvery"
-  | "repeatUntil"
 >;
+export type ReminderChanges = Omit<ReminderInput, "id" | "documentId">;
 
-/** Throws unless this reminder may be scheduled. */
-export function checkReminder(db: Database, input: ReminderInput) {
+function checkReminderFields(changes: ReminderChanges, documentId: string) {
+  if (Number.isNaN(Date.parse(changes.sendAt)))
+    throw new Error("Choose the date to send the reminder.");
+  if (saDateOf(changes.sendAt) < saToday())
+    throw new Error("Choose today or a later date.");
+  if (changes.repeatKind !== "none") {
+    const every = changes.repeatEvery ?? NaN;
+    if (!Number.isInteger(every) || every < 1 || every > MAX_REPEAT_EVERY)
+      throw new Error(`Repeat every 1 to ${MAX_REPEAT_EVERY}.`);
+  }
+  const errors = validateSendRequest({
+    documentId,
+    to: changes.recipients,
+    cc: changes.cc,
+    subject: changes.subject,
+    message: changes.message,
+  });
+  if (errors.length) throw new Error(errors.join(" "));
+}
+
+/** Throws unless the invoice may get (or keep) a reminder. */
+function reminderInvoice(db: Database, documentId: string) {
   const doc = requireOpen(
     db,
-    db.documents.find((d) => d.id === input.documentId),
+    db.documents.find((d) => d.id === documentId),
   );
   if (isCancelled(db, doc)) throw new Error("This invoice is cancelled.");
   if (amounts(db, doc).balance === 0)
@@ -347,27 +423,24 @@ export function checkReminder(db: Database, input: ReminderInput) {
     throw new Error(
       `Set “Send invoices from” in ${business.name}’s business settings first.`,
     );
-  if (!DATE.test(input.sendOn) || Number.isNaN(Date.parse(input.sendOn)))
-    throw new Error("Choose the date to send the reminder.");
-  if (input.sendOn < saToday())
-    throw new Error("Choose today or a later date.");
-  if (input.repeatKind !== "none") {
-    const every = input.repeatEvery ?? NaN;
-    if (!Number.isInteger(every) || every < 1 || every > MAX_REPEAT_EVERY)
-      throw new Error(`Repeat every 1 to ${MAX_REPEAT_EVERY} days.`);
-    if (input.repeatUntil && input.repeatUntil < input.sendOn)
-      throw new Error("The repeat can’t end before the first reminder.");
-  }
-  const errors = validateSendRequest({
-    documentId: input.documentId,
-    to: input.recipients,
-    cc: input.cc,
-    subject: input.subject,
-    message: input.message,
-  });
-  if (errors.length) throw new Error(errors.join(" "));
   return doc;
 }
+
+/** Throws unless this reminder may be set (one per invoice). */
+export function checkReminder(db: Database, input: ReminderInput) {
+  const doc = reminderInvoice(db, input.documentId);
+  if (activeReminder(db, doc))
+    throw new Error(
+      "This invoice already has a reminder. Edit, pause or cancel that one.",
+    );
+  checkReminderFields(input, doc.id);
+  return doc;
+}
+
+const cleanRepeat = (changes: ReminderChanges) => ({
+  repeatEvery: changes.repeatKind === "none" ? undefined : changes.repeatEvery,
+  repeatUntil: undefined,
+});
 
 export function scheduleReminder(db: Database, input: ReminderInput): Database {
   const doc = checkReminder(db, input);
@@ -377,9 +450,8 @@ export function scheduleReminder(db: Database, input: ReminderInput): Database {
       ...db.reminders,
       {
         ...input,
-        ...(input.repeatKind === "none"
-          ? { repeatEvery: undefined, repeatUntil: undefined }
-          : {}),
+        ...cleanRepeat(input),
+        sendOn: saDateOf(input.sendAt),
         subject: input.subject.trim(),
         businessId: doc.businessId,
         status: "scheduled",
@@ -390,168 +462,282 @@ export function scheduleReminder(db: Database, input: ReminderInput): Database {
   };
 }
 
-export function cancelReminder(db: Database, id: string): Database {
+function editable(db: Database, id: string) {
   const reminder = db.reminders.find((r) => r.id === id);
   if (!reminder) throw new Error("This reminder no longer exists.");
-  if (reminder.status !== "scheduled")
-    throw new Error("Only a scheduled reminder can be cancelled.");
+  if (reminder.status !== "scheduled" && reminder.status !== "paused")
+    throw new Error("Only a scheduled or paused reminder can be changed.");
+  return reminder;
+}
+
+/** Throws unless these changes may be saved; returns the changed reminder. */
+export function checkReminderUpdate(
+  db: Database,
+  id: string,
+  changes: ReminderChanges,
+): Reminder {
+  const reminder = editable(db, id);
+  reminderInvoice(db, reminder.documentId);
+  checkReminderFields(changes, reminder.documentId);
   return {
-    ...db,
-    reminders: db.reminders.map((r) =>
-      r.id === id
-        ? { ...r, status: "cancelled", error: "Cancelled by an admin." }
-        : r,
-    ),
+    ...reminder,
+    ...changes,
+    ...cleanRepeat(changes),
+    sendOn: saDateOf(changes.sendAt),
+    subject: changes.subject.trim(),
+    error: "",
   };
 }
 
-// ───────────────────────────── Automatic reminders ─────────────────────────────
+const replaceReminder = (db: Database, saved: Reminder): Database => ({
+  ...db,
+  reminders: db.reminders.map((r) => (r.id === saved.id ? saved : r)),
+});
 
-/** The choices offered for automatic reminders (days relative to the due date). */
-export const REMINDER_OFFSETS = [-3, 0, 3, 7, 14, 30, 60];
-
-export const offsetLabel = (offset: number) =>
-  offset === 0
-    ? "On the due date"
-    : offset < 0
-      ? `${-offset} ${offset === -1 ? "day" : "days"} before the due date`
-      : `${offset} ${offset === 1 ? "day" : "days"} after the due date`;
-
-/** A missed day (e.g. the project was paused) is still sent this many days late. */
-export const CATCH_UP_DAYS = 3;
-
-const plusDays = (date: string, days: number) => {
-  const d = new Date(`${date}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-};
-
-/** Admin: switch automatic reminders on/off and choose the days. */
-export function setReminderRules(
+export function updateReminder(
   db: Database,
-  businessId: string,
-  enabled: boolean,
-  offsets: number[],
+  id: string,
+  changes: ReminderChanges,
 ): Database {
-  const business = db.businesses.find((b) => b.id === businessId);
-  if (!business?.isSuper)
-    throw new Error("Automatic reminders are for super businesses.");
-  const days = [...new Set(offsets)].sort((a, b) => a - b);
-  if (!days.length) throw new Error("Choose at least one day to remind on.");
-  if (days.some((d) => !Number.isInteger(d) || d < -30 || d > 365))
-    throw new Error("Remind between 30 days before and a year after.");
-  if (enabled && !business.emailFrom.trim())
-    throw new Error(
-      `Set “Send invoices from” in ${business.name}’s business settings first.`,
-    );
-  return {
-    ...db,
-    businesses: db.businesses.map((b) =>
-      b.id === businessId
-        ? { ...b, autoReminders: enabled, reminderOffsets: days }
-        : b,
-    ),
-  };
+  return replaceReminder(db, checkReminderUpdate(db, id, changes));
 }
-
-/** Admin: pause or resume automatic reminders for one invoice. */
-export function setAutoRemindersPaused(
-  db: Database,
-  documentId: string,
-  paused: boolean,
-): Database {
-  requireOpen(
-    db,
-    db.documents.find((d) => d.id === documentId),
-  );
-  return track(db, documentId, { autoRemindersPaused: paused });
-}
-
-export type AutoReminderStep = {
-  offset: number;
-  date: string;
-  /** What happened, or will: a sent/failed/cancelled reminder, or none yet. */
-  state: "sent" | "failed" | "cancelled" | "sending" | "upcoming" | "missed";
-  reminder?: Reminder;
-};
 
 /**
- * The automatic reminders for an invoice: one per rule, on its date (the
- * daily run sends them at 12:00). Null when automatic reminders don't apply.
+ * Pauses or resumes a reminder; returns it changed. A resumed reminder whose
+ * time passed goes at the next 08:00 on a working day (see resumeSendAt).
  */
-export function autoReminderPlan(
+export function checkReminderPause(
   db: Database,
-  doc: BusinessDocument,
-  on = saToday(),
-) {
-  const business = db.businesses.find((b) => b.id === doc.businessId);
-  if (!business?.autoReminders || !tracksPayments(db, doc)) return null;
-  const tracking = trackingOf(db, doc.id);
-  const due = dueDateOf(db, doc);
-  const customer =
-    db.customers.find((c) => c.id === doc.customerId) ?? doc.snapshot.customer;
-  const open =
-    !isCancelled(db, doc) &&
-    !supersededBy(db, doc) &&
-    amounts(db, doc).balance > 0;
-  const blocker = !open
-    ? ""
-    : !business.emailFrom.trim()
-      ? "Not sending: set “Send invoices from” in business settings."
-      : !customer.email.trim()
-        ? `Not sending: ${customer.name} has no email address.`
-        : "";
-  const steps: AutoReminderStep[] = [...business.reminderOffsets]
-    .sort((a, b) => a - b)
-    .map((offset) => {
-      const date = plusDays(due, offset);
-      const reminder = db.reminders.find(
-        (r) => r.documentId === doc.id && r.ruleOffset === offset,
-      );
-      if (reminder)
-        return {
-          offset,
-          date,
-          reminder,
-          state: reminder.status === "scheduled" ? "upcoming" : reminder.status,
-        };
-      return {
-        offset,
-        date,
-        state: plusDays(date, CATCH_UP_DAYS) < on ? "missed" : "upcoming",
-      };
-    });
+  id: string,
+  paused: boolean,
+  now = new Date().toISOString(),
+): Reminder {
+  const reminder = editable(db, id);
+  if (paused) {
+    if (reminder.status !== "scheduled")
+      throw new Error("This reminder is already paused.");
+    return { ...reminder, status: "paused" };
+  }
+  if (reminder.status !== "paused")
+    throw new Error("This reminder isn’t paused.");
+  reminderInvoice(db, reminder.documentId);
+  const sendAt = resumeSendAt(reminder, now);
   return {
-    open,
-    paused: !!tracking?.autoRemindersPaused,
-    blocker,
-    recipient: customer.email,
-    steps,
+    ...reminder,
+    status: "scheduled",
+    sendAt,
+    sendOn: saDateOf(sendAt),
+    error: "",
   };
+}
+
+export function setReminderPaused(
+  db: Database,
+  id: string,
+  paused: boolean,
+  now?: string,
+): Database {
+  return replaceReminder(db, checkReminderPause(db, id, paused, now));
+}
+
+export function cancelReminder(db: Database, id: string): Database {
+  const reminder = editable(db, id);
+  return replaceReminder(db, {
+    ...reminder,
+    status: "cancelled",
+    error: "Cancelled by an admin.",
+  });
 }
 
 /** The next reminder of a repeating series after `reminder` was sent. */
 export function nextInSeries(
   reminder: Reminder,
-  today = saToday(),
+  now = new Date().toISOString(),
 ): Reminder | null {
-  if (reminder.repeatKind === "none" || !reminder.repeatEvery) return null;
-  const sendOn = nextReminderDate(
-    reminder.sendOn,
-    today,
-    reminder.repeatKind,
-    reminder.repeatEvery,
-    reminder.repeatUntil,
-  );
-  if (!sendOn) return null;
+  const sendAt = nextSendAt(reminder, now);
+  if (!sendAt) return null;
   return {
     ...reminder,
     id: crypto.randomUUID(),
-    sendOn,
+    sendAt,
+    sendOn: saDateOf(sendAt),
     status: "scheduled",
     error: "",
     sentAt: undefined,
     seriesId: reminder.seriesId ?? reminder.id,
     createdAt: new Date().toISOString(),
+  };
+}
+
+// ───────────────────────────── Versions ─────────────────────────────
+//
+// An issued document that was edited, or an invoice with payments, goes out
+// as a version numbered with a suffix (INV-0002-1, -2…). A version is pending
+// until it's emailed or downloaded; until then later changes update it.
+
+export const versionsOf = (db: Database, doc: BusinessDocument) =>
+  db.versions
+    .filter((v) => v.documentId === doc.id)
+    .sort((a, b) => a.version - b.version);
+
+export const latestVersion = (db: Database, doc: BusinessDocument) =>
+  versionsOf(db, doc).at(-1);
+
+/** The payments a version shows (invoices of super businesses only). */
+const shownPayments = (db: Database, doc: BusinessDocument) =>
+  tracksPayments(db, doc) ? paymentsOf(db, doc) : [];
+
+/** The fingerprint of the payments it shows now. */
+export const currentPaymentsKey = (db: Database, doc: BusinessDocument) =>
+  paymentsKey(shownPayments(db, doc));
+
+/** Whether this version shows the document exactly as it is now. */
+const isCurrent = (db: Database, doc: BusinessDocument, v?: InvoiceVersion) =>
+  !!v &&
+  v.paymentsKey === currentPaymentsKey(db, doc) &&
+  v.edits === (doc.edits ?? 0);
+
+/** What the version needs after an edit or a payment change. */
+export type VersionPlan =
+  | { action: "none" }
+  | { action: "remove"; id: string }
+  | {
+      action: "add" | "update";
+      /** The pending version's id (update only). */
+      id?: string;
+      version: number;
+      number: string;
+      paymentsKey: string;
+      paid: number;
+      balance: number;
+      edits: number;
+    };
+
+/**
+ * Whether the version must change to match the document: a new one (none
+ * yet, or the latest was already given out), the pending one updated, or
+ * the pending one removed (all payments deleted, never edited).
+ */
+export function planVersion(db: Database, doc: BusinessDocument): VersionPlan {
+  if (doc.status !== "issued") return { action: "none" };
+  const latest = latestVersion(db, doc);
+  const edits = doc.edits ?? 0;
+  if (!shownPayments(db, doc).length && !edits)
+    return latest && !latest.sentAt
+      ? { action: "remove", id: latest.id }
+      : { action: "none" };
+  if (isCurrent(db, doc, latest)) return { action: "none" };
+  const { paid, balance } = amounts(db, doc);
+  const fields = {
+    paymentsKey: currentPaymentsKey(db, doc),
+    paid,
+    balance,
+    edits,
+  };
+  if (latest && !latest.sentAt)
+    return {
+      action: "update",
+      id: latest.id,
+      version: latest.version,
+      number: latest.number,
+      ...fields,
+    };
+  const version = (latest?.version ?? 0) + 1;
+  return {
+    action: "add",
+    version,
+    number: `${doc.number}-${version}`,
+    ...fields,
+  };
+}
+
+/** Applies a plan to the records on screen (`saved`: the row as stored). */
+export function applyVersion(
+  db: Database,
+  doc: BusinessDocument,
+  plan: VersionPlan,
+  saved?: InvoiceVersion,
+): Database {
+  if (plan.action === "none") return db;
+  if (plan.action === "remove")
+    return { ...db, versions: db.versions.filter((v) => v.id !== plan.id) };
+  const version: InvoiceVersion = saved ?? {
+    id: plan.id ?? crypto.randomUUID(),
+    documentId: doc.id,
+    businessId: doc.businessId,
+    version: plan.version,
+    number: plan.number,
+    paymentsKey: plan.paymentsKey,
+    paid: plan.paid,
+    balance: plan.balance,
+    edits: plan.edits,
+    pdfPath: "",
+    createdAt: new Date().toISOString(),
+  };
+  return {
+    ...db,
+    versions: [...db.versions.filter((v) => v.id !== version.id), version],
+  };
+}
+
+/**
+ * The document as it goes out now: once edited after issue or once payments
+ * are recorded, with the version's number (and the payments and balance
+ * due, printed below the totals). Otherwise the issued document itself.
+ */
+export function currentInvoice(
+  db: Database,
+  doc: BusinessDocument,
+): BusinessDocument {
+  if (doc.status !== "issued") return doc;
+  const payments = shownPayments(db, doc);
+  if (!payments.length && !(doc.edits ?? 0)) return doc;
+  const plan = planVersion(db, doc);
+  const number =
+    plan.action === "add" || plan.action === "update"
+      ? plan.number
+      : (latestVersion(db, doc)?.number ?? doc.number);
+  const current: BusinessDocument = {
+    ...doc,
+    number,
+    originalNumber: doc.number,
+  };
+  if (payments.length) {
+    const { paid, balance } = amounts(db, doc);
+    current.statement = {
+      payments: payments.map((p) => ({ paidOn: p.paidOn, amount: p.amount })),
+      paid,
+      balance,
+    };
+  }
+  return current;
+}
+
+/**
+ * The number lists and headings show: an edit gets its number when saved;
+ * payments only change it once that version is emailed or downloaded.
+ */
+export function shownNumber(db: Database, doc: BusinessDocument) {
+  const given = versionsOf(db, doc)
+    .filter((v) => v.sentAt)
+    .at(-1);
+  if (doc.status === "issued" && (doc.edits ?? 0) !== (given?.edits ?? 0))
+    return currentInvoice(db, doc).number;
+  return given?.number ?? doc.number;
+}
+
+/** Marks the pending version emailed or downloaded (the demo). */
+export function markVersionSent(
+  db: Database,
+  doc: BusinessDocument,
+  at = new Date().toISOString(),
+): Database {
+  const latest = latestVersion(db, doc);
+  if (!latest || latest.sentAt || !isCurrent(db, doc, latest)) return db;
+  return {
+    ...db,
+    versions: db.versions.map((v) =>
+      v.id === latest.id ? { ...v, sentAt: at } : v,
+    ),
   };
 }

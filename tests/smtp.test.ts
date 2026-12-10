@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildMessage,
+  dotStuff,
   sendMail,
   SmtpError,
   type Mail,
@@ -236,7 +237,7 @@ test("messages: encoded headers, wrapped base64, attachment, dot-stuffing", () =
     /Content-Disposition: attachment; filename="Invoice-INV-0001.pdf"/,
   );
   assert.ok(message.split("\r\n").every((line) => line.length <= 998));
-  assert.ok(!/\r\n\.[^.]/.test(message));
+  assert.ok(!/\r\n\.[^.]/.test(dotStuff(message)));
   // Header injection is refused.
   assert.throws(
     () => buildMessage({ ...mail, to: ["a@b.co\r\nBcc: x@y.z"] }),

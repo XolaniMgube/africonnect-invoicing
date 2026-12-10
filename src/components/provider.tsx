@@ -19,13 +19,19 @@ import type {
   Reminder,
   EmployeeRecord,
   InvoiceTracking,
+  InvoiceVersion,
   Payment,
   Role,
 } from "@/domain/types";
 import { createStore } from "@/data/create-store";
 import type { SendRequest } from "../../supabase/functions/_shared/invoice-email";
-import { settleReminders, type ReminderInput } from "@/domain/receivables";
+import {
+  settleReminders,
+  type ReminderChanges,
+  type ReminderInput,
+} from "@/domain/receivables";
 import { configError, merge, type Backend, type Employee } from "@/data/store";
+import { removeBusiness, removeDocument } from "@/data/repository";
 
 /** After this long away from the tab, records are re-read on return. */
 const REFRESH_AFTER_MS = 30_000;
@@ -76,17 +82,23 @@ type Actions = {
     input: ReminderInput,
     message: string,
   ): Promise<Reminder | null>;
-  saveReminderRules(
-    businessId: string,
-    enabled: boolean,
-    offsets: number[],
+  updateReminder(
+    id: string,
+    changes: ReminderChanges,
     message: string,
-  ): Promise<Business | null>;
-  setAutoRemindersPaused(
-    documentId: string,
+  ): Promise<Reminder | null>;
+  setReminderPaused(
+    id: string,
     paused: boolean,
     message: string,
-  ): Promise<InvoiceTracking | null>;
+  ): Promise<Reminder | null>;
+  /**
+   * Saves the document's version (edits, payments and balance) if it changed
+   * since; runs by itself after edits and payment changes.
+   */
+  syncInvoiceVersion(documentId: string): Promise<void>;
+  /** After a PDF download: its version is given out (see Store). */
+  markDownloaded(documentId: string): Promise<void>;
   cancelReminder(id: string, message: string): Promise<Reminder | null>;
   sendReminderNow(
     id: string,
@@ -104,12 +116,18 @@ type Actions = {
     businessId: string,
     to: string,
     message: string,
-  ): Promise<{ to: string } | null>;
+  ): Promise<{
+    to: string;
+    sentCopy?: { status: string; error: string };
+  } | null>;
   saveCustomer(customer: Customer, message: string): Promise<Customer | null>;
   saveItem(item: ReferenceItem, message: string): Promise<ReferenceItem | null>;
   /** Resolves true once deleted, or false after showing why not. */
   deleteCustomer(id: string, message: string): Promise<boolean>;
   deleteItem(id: string, message: string): Promise<boolean>;
+  /** Admin only. Resolves true once deleted. */
+  deleteDocument(id: string, message: string): Promise<boolean>;
+  deleteBusiness(id: string, message: string): Promise<boolean>;
   saveDocument(
     doc: BusinessDocument,
     issue: boolean,
@@ -143,6 +161,19 @@ const Context = createContext<DataContext | null>(null);
 const withReminder = (db: Database, saved: Reminder): Database => ({
   ...db,
   reminders: db.reminders.map((r) => (r.id === saved.id ? saved : r)),
+});
+
+/** Applies an invoice's versions as stored to the records on screen. */
+const withVersions = (
+  db: Database,
+  documentId: string,
+  versions: InvoiceVersion[],
+): Database => ({
+  ...db,
+  versions: [
+    ...db.versions.filter((v) => v.documentId !== documentId),
+    ...versions,
+  ],
 });
 
 /** Applies a saved due date / cancellation to the records on screen. */
@@ -286,8 +317,31 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     [notify],
   );
 
-  const actions = useMemo<Actions>(
-    () => ({
+  const actions = useMemo<Actions>(() => {
+    /** Keeps the updated invoice in line with the payments (see Store). */
+    const syncVersion = async (documentId: string) => {
+      await run(
+        (db) => store.syncInvoiceVersion(db, documentId),
+        (db, { saved, removed }) => ({
+          ...db,
+          versions: [
+            ...db.versions.filter(
+              (v) => v.id !== removed && v.id !== saved?.id,
+            ),
+            ...(saved ? [saved] : []),
+          ],
+        }),
+        "",
+      );
+    };
+    /** After an email: the version it sent is now marked sent. */
+    const refreshVersions = (documentId: string) =>
+      run(
+        (db) => store.versionsFor(db, documentId),
+        (db, versions) => withVersions(db, documentId, versions),
+        "",
+      );
+    return {
       saveBusiness: (business, message) =>
         run(
           (db) => store.saveBusiness(db, business),
@@ -332,8 +386,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           },
           message,
         )) === true,
-      recordPayment: (payment, message) =>
-        run(
+      recordPayment: async (payment, message) => {
+        const saved = await run(
           (db) => store.recordPayment(db, payment),
           // Paying in full also cancels scheduled reminders (as the database does).
           (db, saved) =>
@@ -342,16 +396,47 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
               saved.documentId,
             ),
           message,
-        ),
-      deletePayment: async (id, message) =>
-        (await run(
-          (db) => store.deletePayment(db, id).then(() => true),
-          (db) => ({
-            ...db,
-            payments: db.payments.filter((p) => p.id !== id),
-          }),
-          message,
-        )) === true,
+        );
+        if (saved) await syncVersion(saved.documentId);
+        return saved;
+      },
+      deletePayment: async (id, message) => {
+        const documentId = current.current?.db.payments.find(
+          (p) => p.id === id,
+        )?.documentId;
+        const deleted =
+          (await run(
+            (db) => store.deletePayment(db, id).then(() => true),
+            (db) => ({
+              ...db,
+              payments: db.payments.filter((p) => p.id !== id),
+            }),
+            message,
+          )) === true;
+        if (deleted && documentId) await syncVersion(documentId);
+        return deleted;
+      },
+      syncInvoiceVersion: syncVersion,
+      markDownloaded: async (documentId) => {
+        await run(
+          (db) => store.markDownloaded(db, documentId),
+          (db, saved) =>
+            saved
+              ? {
+                  ...db,
+                  versions: [
+                    ...db.versions.filter(
+                      (v) =>
+                        v.id !== saved.id &&
+                        !(v.documentId === documentId && !v.sentAt),
+                    ),
+                    saved,
+                  ],
+                }
+              : db,
+          "",
+        );
+      },
       setDueDate: (documentId, dueDate, message) =>
         run(
           (db) => store.setDueDate(db, documentId, dueDate),
@@ -364,28 +449,32 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           (db, saved) => settleReminders(withTracking(db, saved), documentId),
           message,
         ),
-      saveReminderRules: (businessId, enabled, offsets, message) =>
-        run(
-          (db) => store.saveReminderRules(db, businessId, enabled, offsets),
-          (db, saved) => merge(db, "businesses", saved),
-          message,
-        ),
-      setAutoRemindersPaused: (documentId, paused, message) =>
-        run(
-          (db) => store.setAutoRemindersPaused(db, documentId, paused),
-          withTracking,
-          message,
-        ),
-      scheduleReminder: (input, message) =>
-        run(
+      scheduleReminder: async (input, message) => {
+        const saved = await run(
           (db) => store.scheduleReminder(db, input),
           (db, saved) => ({ ...db, reminders: [...db.reminders, saved] }),
+          message,
+        );
+        // Scheduling saved the updated invoice too, if it was due.
+        if (saved) await refreshVersions(input.documentId);
+        return saved;
+      },
+      updateReminder: (id, changes, message) =>
+        run(
+          (db) => store.updateReminder(db, id, changes),
+          withReminder,
+          message,
+        ),
+      setReminderPaused: (id, paused, message) =>
+        run(
+          (db) => store.setReminderPaused(db, id, paused),
+          withReminder,
           message,
         ),
       cancelReminder: (id, message) =>
         run((db) => store.cancelReminder(db, id), withReminder, message),
-      sendReminderNow: (id, message) =>
-        run(
+      sendReminderNow: async (id, message) => {
+        const result = await run(
           (db) => store.sendReminderNow(db, id),
           (db, { reminder, log, next }) => {
             const updated = withReminder(db, reminder);
@@ -398,13 +487,19 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             };
           },
           message,
-        ),
-      sendInvoice: (request, message) =>
-        run(
+        );
+        if (result) await refreshVersions(result.reminder.documentId);
+        return result;
+      },
+      sendInvoice: async (request, message) => {
+        const log = await run(
           (db) => store.sendInvoice(db, request),
           (db, log) => ({ ...db, emails: [log, ...db.emails] }),
           message,
-        ),
+        );
+        if (log) await refreshVersions(request.documentId);
+        return log;
+      },
       saveMailSettings: (settings, message) =>
         run(
           (db) => store.saveMailSettings(db, settings),
@@ -452,12 +547,29 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           (db) => ({ ...db, items: db.items.filter((i) => i.id !== id) }),
           message,
         )) === true,
-      saveDocument: (doc, issue, message) =>
-        run(
+      deleteDocument: async (id, message) =>
+        (await run(
+          (db) => store.deleteDocument(db, id).then(() => true),
+          (db) => removeDocument(db, id),
+          message,
+        )) === true,
+      deleteBusiness: async (id, message) =>
+        (await run(
+          (db) => store.deleteBusiness(db, id).then(() => true),
+          (db) => removeBusiness(db, id),
+          message,
+        )) === true,
+      saveDocument: async (doc, issue, message) => {
+        const saved = await run(
           (db) => store.saveDocument(db, doc, issue),
           (db, saved) => merge(db, "documents", saved),
           message,
-        ),
+        );
+        // An edited issued document goes out as its next version.
+        if (saved?.status === "issued" && saved.edits)
+          await syncVersion(saved.id);
+        return saved;
+      },
       convertQuotation: (quotationId, message) =>
         run(
           (db) => store.convertQuotation(db, quotationId),
@@ -475,9 +587,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           return null;
         }
       },
-    }),
-    [run, store, notify],
-  );
+    };
+  }, [run, store, notify]);
 
   const signIn = useCallback(
     async (email: string, password: string) => {

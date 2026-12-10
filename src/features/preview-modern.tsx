@@ -1,7 +1,8 @@
 import Image from "next/image";
 import { Globe, Mail, Phone } from "lucide-react";
 import type { BusinessDocument } from "@/domain/types";
-import { calculate, money } from "@/domain/documents";
+import { calculate, dateLabel, money } from "@/domain/documents";
+import { closingSections } from "@/domain/templates";
 import {
   MODERN_RING as RING,
   MODERN_TITLE_RIGHT,
@@ -26,6 +27,7 @@ export function ModernPreview({ doc }: { doc: BusinessDocument }) {
   const invoice = doc.kind === "invoice";
   const draft = doc.status === "draft";
   const word = invoice ? "Invoice" : "Quotation";
+  const { statement } = doc;
   const heading = modernHeading(doc);
   const hasBank =
     invoice && [issuer.bank, issuer.accountNumber].some((v) => v.trim());
@@ -35,7 +37,7 @@ export function ModernPreview({ doc }: { doc: BusinessDocument }) {
       ["Acc Holder", issuer.accountName],
       ["Acc Number", issuer.accountNumber],
       ["Branch Code", issuer.branch],
-      ["Reference", doc.number || "Draft"],
+      ["Reference", doc.originalNumber ?? (doc.number || "Draft")],
     ] as const
   ).filter(([, value]) => value.trim());
   const contacts = (
@@ -136,6 +138,9 @@ export function ModernPreview({ doc }: { doc: BusinessDocument }) {
         {customer.email && <p>{customer.email}</p>}
         {customer.registration && <p>Registration: {customer.registration}</p>}
         {customer.vat && <p>Tax number: {customer.vat}</p>}
+        {doc.kind === "invoice" && (
+          <p className="mod-ref">Due Date : {dateLabel(doc.endDate)}</p>
+        )}
         {doc.sourceQuotationNumber && (
           <p className="mod-ref">Quotation Ref : {doc.sourceQuotationNumber}</p>
         )}
@@ -194,23 +199,46 @@ export function ModernPreview({ doc }: { doc: BusinessDocument }) {
           <span>GRAND TOTAL</span>
           <strong>{money(totals.total)}</strong>
         </div>
+        {statement && (
+          <>
+            <div className="mod-payments-gap" aria-hidden="true" />
+            {statement.payments.map((p, i) => (
+              <div key={i}>
+                <span>Paid {dateLabel(p.paidOn)}</span>
+                <span>−{money(p.amount)}</span>
+              </div>
+            ))}
+            {sumRow("Amount paid", money(statement.paid))}
+            <div className="mod-grand">
+              <span>BALANCE DUE</span>
+              <strong>{money(statement.balance)}</strong>
+            </div>
+          </>
+        )}
       </div>
-      {hasBank && (
-        <div className="mod-bank">
-          <strong>BANKING DETAILS:</strong>
-          {bank.map(([label, value]) => (
-            <p key={label}>
-              {label} : <b>{value}</b>
-            </p>
-          ))}
-        </div>
-      )}
-      {doc.notes && (
-        <div className="mod-notes">
-          <strong>{invoice ? "PAYMENT TERMS" : "TERMS & NOTES"}</strong>
-          <p className="preserve-lines">{doc.notes}</p>
-        </div>
-      )}
+      {/* Banking card, with the terms and notes beside it. */}
+      <div className="mod-closing">
+        {hasBank && (
+          <div className="mod-bank">
+            <strong>BANKING DETAILS:</strong>
+            {bank.map(([label, value]) => (
+              <p key={label}>
+                {label} : <b>{value}</b>
+              </p>
+            ))}
+          </div>
+        )}
+        {closingSections(doc).length > 0 && (
+          <div className="mod-notes">
+            {closingSections(doc).map((section) => (
+              <div key={section.id}>
+                <strong>{section.title.toUpperCase()}</strong>
+                <p className="preserve-lines">{section.text}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
       <footer className="mod-bar">
         <div>
           {contacts.map(([Icon, label, text]) => (

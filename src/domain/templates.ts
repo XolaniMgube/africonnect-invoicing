@@ -1,4 +1,4 @@
-import type { Business, DocumentTemplate } from "./types";
+import type { Business, BusinessDocument, DocumentTemplate } from "./types";
 
 /**
  * Document templates change only how invoices and quotations look. Every
@@ -59,4 +59,22 @@ export function withDesignDefaults<T extends Partial<Business>>(
     closingMessage: b.closingMessage ?? DESIGN_DEFAULTS.closingMessage,
     website: b.website ?? "",
   };
+}
+
+/**
+ * The closing sections every template prints, in this order, each only when
+ * filled in: the payment (or quotation) terms, then the notes. New templates
+ * must render these too (a test checks every template).
+ */
+export function closingSections(
+  doc: Pick<BusinessDocument, "kind" | "terms" | "notes">,
+): { id: "terms" | "notes"; title: string; text: string }[] {
+  return [
+    {
+      id: "terms" as const,
+      title: doc.kind === "invoice" ? "Payment terms" : "Quotation terms",
+      text: (doc.terms ?? "").trim(),
+    },
+    { id: "notes" as const, title: "Notes", text: (doc.notes ?? "").trim() },
+  ].filter((section) => section.text);
 }

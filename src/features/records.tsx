@@ -2,13 +2,24 @@
 import { useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { Plus, Pencil, Trash2, Users, Package, ArrowLeft } from "lucide-react";
+import {
+  Plus,
+  Pencil,
+  Trash2,
+  Users,
+  Package,
+  ArrowLeft,
+  ListFilter,
+} from "lucide-react";
+import { Select } from "@/components/select";
+import { FormSection } from "@/components/form-layout";
 import { useData } from "@/components/provider";
 import {
   Button,
   Empty,
   Field,
   Modal,
+  ModalClose,
   PageHeading,
   SearchBox,
 } from "@/components/ui";
@@ -89,14 +100,7 @@ export function Records({ kind }: { kind: "customers" | "items" }) {
         <ArrowLeft size={16} />
         Business workspace
       </Link>
-      <PageHeading
-        title={isCustomers ? "Customers" : "Items & services"}
-        description={
-          isCustomers
-            ? `The people and businesses ${b.name} invoices.`
-            : "A reusable catalogue. Document price overrides stay on the document."
-        }
-      >
+      <PageHeading title={isCustomers ? "Customers" : "Items & services"}>
         {!b.archived && (
           <Button onClick={add}>
             <Plus size={17} />
@@ -114,24 +118,24 @@ export function Records({ kind }: { kind: "customers" | "items" }) {
             }
           />
           {!isCustomers && (
-            <select
+            <Select
               aria-label="Filter category"
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
-            >
-              <option value="">All categories</option>
-              {[
-                ...new Set(
-                  db.items
-                    .filter((i) => i.businessId === b.id)
-                    .map((i) => i.category),
-                ),
-              ]
-                .filter(Boolean)
-                .map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-            </select>
+              onChange={setCategory}
+              leadingIcon={<ListFilter size={17} />}
+              options={[
+                { value: "", label: "All categories" },
+                ...[
+                  ...new Set(
+                    db.items
+                      .filter((i) => i.businessId === b.id)
+                      .map((i) => i.category),
+                  ),
+                ]
+                  .filter(Boolean)
+                  .map((c) => ({ value: c, label: c })),
+              ]}
+            />
           )}
         </div>
         {records.length ? (
@@ -236,7 +240,7 @@ export function Records({ kind }: { kind: "customers" | "items" }) {
         }}
         title={`${db[kind].some((r) => r.id === editing?.id) ? "Edit" : "Add"} ${isCustomers ? "customer" : "item / service"}`}
         description={`Saved only within ${b.name}.`}
-        wide
+        medium
       >
         {editing && (
           <RecordForm initial={editing} onSaved={() => setEditing(null)} />
@@ -305,10 +309,11 @@ export function RecordForm({
   const input = (
     key: string,
     label: string,
+    size: "sm" | "md" | "lg" | "full",
     type = "text",
     required = false,
   ) => (
-    <Field label={label}>
+    <Field label={label} size={size}>
       <input
         type={type}
         required={required}
@@ -335,35 +340,44 @@ export function RecordForm({
         }
       }}
     >
-      <div className="form-grid">
-        {input(
-          "name",
-          customer ? "Person / company name" : "Item / service name",
-          "text",
-          true,
-        )}
-        {customer ? (
-          <>
-            {input("contact", "Contact person")}
-            {input("email", "Email", "email")}
-            {input("phone", "Phone")}
-            {input("registration", "Registration details")}
-            {input("vat", "Tax details")}
-          </>
-        ) : (
-          <>
-            {input("category", "Category")}
-            <Field label="Unit of measurement">
-              <select
+      {customer ? (
+        <>
+          <FormSection title="Customer">
+            <div className="form-cols">
+              {input("name", "Person / company name", "lg", "text", true)}
+              {input("phone", "Phone", "sm")}
+              {input("contact", "Contact person", "md")}
+              {input("email", "Email", "md", "email")}
+            </div>
+          </FormSection>
+          <FormSection title="Billing">
+            <div className="form-cols">
+              {input("registration", "Registration details", "md")}
+              {input("vat", "Tax details", "md")}
+              <Field label="Billing address" size="full">
+                <textarea
+                  rows={3}
+                  placeholder="Street, suburb, city and postal code"
+                  value={(form as Customer).address}
+                  onChange={(e) => change("address", e.target.value)}
+                />
+              </Field>
+            </div>
+          </FormSection>
+        </>
+      ) : (
+        <FormSection>
+          <div className="form-cols">
+            {input("name", "Item / service name", "lg", "text", true)}
+            {input("category", "Category", "sm")}
+            <Field label="Unit of measurement" size="sm">
+              <Select
                 value={(form as ReferenceItem).unit}
-                onChange={(e) => change("unit", e.target.value)}
-              >
-                {units.map((u) => (
-                  <option key={u}>{u}</option>
-                ))}
-              </select>
+                onChange={(unit) => change("unit", unit)}
+                options={units.map((u) => ({ value: u, label: u }))}
+              />
             </Field>
-            <Field label="Default unit price (R)">
+            <Field label="Default unit price (R)" size="sm">
               <input
                 type="number"
                 required
@@ -379,23 +393,22 @@ export function RecordForm({
                 }
               />
             </Field>
-          </>
-        )}
-      </div>
-      <Field label={customer ? "Billing address" : "Description"}>
-        <textarea
-          rows={3}
-          value={
-            customer
-              ? (form as Customer).address
-              : (form as ReferenceItem).description
-          }
-          onChange={(e) =>
-            change(customer ? "address" : "description", e.target.value)
-          }
-        />
-      </Field>
+            <Field label="Description" size="full">
+              <textarea
+                rows={3}
+                value={(form as ReferenceItem).description}
+                onChange={(e) => change("description", e.target.value)}
+              />
+            </Field>
+          </div>
+        </FormSection>
+      )}
       <div className="dialog-actions">
+        <ModalClose>
+          <Button type="button" variant="secondary">
+            Cancel
+          </Button>
+        </ModalClose>
         <Button type="submit" disabled={busy}>
           {busy ? "Saving…" : `Save ${customer ? "customer" : "item"}`}
         </Button>

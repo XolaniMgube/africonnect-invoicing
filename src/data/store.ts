@@ -20,12 +20,13 @@ import type {
   Reminder,
   EmployeeRecord,
   InvoiceTracking,
+  InvoiceVersion,
   Payment,
   Role,
 } from "../domain/types";
 import { linkConversions } from "./rows";
 import type { SendRequest } from "../../supabase/functions/_shared/invoice-email";
-import type { ReminderInput } from "../domain/receivables";
+import type { ReminderChanges, ReminderInput } from "../domain/receivables";
 
 export type Employee = {
   id: string;
@@ -99,24 +100,42 @@ export interface Store {
     db: Database,
     businessId: string,
     to: string,
-  ): Promise<{ to: string }>;
-  /** Admin only: automatic reminders on/off and their days. */
-  saveReminderRules(
-    db: Database,
-    businessId: string,
-    enabled: boolean,
-    offsets: number[],
-  ): Promise<Business>;
-  /** Admin only: pause or resume one invoice's automatic reminders. */
-  setAutoRemindersPaused(
-    db: Database,
-    documentId: string,
-    paused: boolean,
-  ): Promise<InvoiceTracking>;
-  /** Admin only: a payment reminder for an issued invoice with a balance. */
+  ): Promise<{ to: string; sentCopy?: { status: string; error: string } }>;
+  /** Admin only: the invoice's one payment reminder (it must have a balance). */
   scheduleReminder(db: Database, input: ReminderInput): Promise<Reminder>;
+  /** Admin only: changes a scheduled or paused reminder. */
+  updateReminder(
+    db: Database,
+    id: string,
+    changes: ReminderChanges,
+  ): Promise<Reminder>;
+  /** Admin only. */
+  setReminderPaused(
+    db: Database,
+    id: string,
+    paused: boolean,
+  ): Promise<Reminder>;
   /** Admin only. */
   cancelReminder(db: Database, id: string): Promise<Reminder>;
+  /**
+   * Brings the document's version (edits, payments and balance, e.g.
+   * LCI-0006-1) in line with the document: saves its PDF and version, or
+   * removes the pending one. Run after edits and payment changes.
+   */
+  syncInvoiceVersion(
+    db: Database,
+    documentId: string,
+  ): Promise<{ saved?: InvoiceVersion; removed?: string }>;
+  /**
+   * After its PDF was downloaded: the version it shows (synced first) is now
+   * given out, so later changes start the next one. Null if there's none.
+   */
+  markDownloaded(
+    db: Database,
+    documentId: string,
+  ): Promise<InvoiceVersion | null>;
+  /** The invoice's versions as stored (after an email marked one sent). */
+  versionsFor(db: Database, documentId: string): Promise<InvoiceVersion[]>;
   /** Admin only: sends a scheduled reminder now instead of on its date. */
   sendReminderNow(
     db: Database,
@@ -134,6 +153,10 @@ export interface Store {
   /** Refuses a customer that any invoice or quotation uses. */
   deleteCustomer(db: Database, id: string): Promise<void>;
   deleteItem(db: Database, id: string): Promise<void>;
+  /** Admin only: a document and everything recorded against it. */
+  deleteDocument(db: Database, id: string): Promise<void>;
+  /** Admin only: a client business and everything it owns. */
+  deleteBusiness(db: Database, id: string): Promise<void>;
   saveDocument(
     db: Database,
     doc: BusinessDocument,

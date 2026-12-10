@@ -11,7 +11,7 @@ import {
 import type { BusinessDocument } from "@/domain/types";
 import { calculate, money, dateLabel } from "@/domain/documents";
 import { splitDescription } from "./layout";
-import { templateOf } from "@/domain/templates";
+import { closingSections, templateOf } from "@/domain/templates";
 import { ExecutivePage } from "./executive-pdf";
 import { ModernPage } from "./modern-pdf";
 
@@ -276,6 +276,7 @@ function ClassicPage({ doc }: { doc: BusinessDocument }) {
   const { issuer, customer } = doc.snapshot;
   const prices = doc.showItemPrices !== false;
   const totals = calculate(doc.lines, doc.taxRate, doc.discountAmount);
+  const { statement } = doc;
   const invoice = doc.kind === "invoice";
   const accent = issuer.accent;
   const hasBank =
@@ -298,7 +299,7 @@ function ClassicPage({ doc }: { doc: BusinessDocument }) {
             <Text style={{ ...s.initials, color: accent }}>{initials}</Text>
           )}
           <Text style={{ ...s.name, color: accent }}>{issuer.name}</Text>
-          <Text>{issuer.address}</Text>
+          {issuer.address.trim() && <Text>{issuer.address}</Text>}
           {issuer.email && <Text>{issuer.email}</Text>}
           {issuer.phone && <Text>{issuer.phone}</Text>}
           {issuer.registration && (
@@ -341,13 +342,18 @@ function ClassicPage({ doc }: { doc: BusinessDocument }) {
             </Text>
             <Text>{dateLabel(doc.date)}</Text>
           </View>
+          {invoice && (
+            <View style={s.detailRow}>
+              <Text style={s.detailLabel}>Due date</Text>
+              <Text>{dateLabel(doc.endDate)}</Text>
+            </View>
+          )}
           {doc.sourceQuotationNumber && (
             <View style={s.detailRow}>
               <Text style={s.detailLabel}>Quotation ref.</Text>
               <Text>{doc.sourceQuotationNumber}</Text>
             </View>
           )}
-          {doc.terms && <Text style={{ marginTop: 5 }}>{doc.terms}</Text>}
         </View>
       </View>
       <View style={s.table}>
@@ -395,7 +401,13 @@ function ClassicPage({ doc }: { doc: BusinessDocument }) {
           </View>
         )}
         <View style={{ ...s.grand, backgroundColor: accent }}>
-          <Text>{invoice ? "Total due" : "Quoted total"}</Text>
+          <Text>
+            {statement
+              ? "Invoice total"
+              : invoice
+                ? "Total due"
+                : "Quoted total"}
+          </Text>
           <Text>{money(totals.total)}</Text>
         </View>
         {doc.taxRate === 0 && (
@@ -404,6 +416,25 @@ function ClassicPage({ doc }: { doc: BusinessDocument }) {
           </Text>
         )}
       </View>
+      {statement && (
+        <View style={s.totals} wrap={false}>
+          <Text style={s.label}>PAYMENTS RECEIVED</Text>
+          {statement.payments.map((p, i) => (
+            <View key={i} style={s.totalRow}>
+              <Text>Paid {dateLabel(p.paidOn)}</Text>
+              <Text>-{money(p.amount)}</Text>
+            </View>
+          ))}
+          <View style={s.totalRow}>
+            <Text>Amount paid</Text>
+            <Text>{money(statement.paid)}</Text>
+          </View>
+          <View style={{ ...s.grand, backgroundColor: accent }}>
+            <Text>Balance due</Text>
+            <Text>{money(statement.balance)}</Text>
+          </View>
+        </View>
+      )}
       {hasBank && (
         <View style={s.section} wrap={false}>
           <Text style={s.label}>PAYMENT DETAILS</Text>
@@ -415,16 +446,23 @@ function ClassicPage({ doc }: { doc: BusinessDocument }) {
             <Text>Account number: {issuer.accountNumber}</Text>
           )}
           {issuer.branch && <Text>Branch code: {issuer.branch}</Text>}
-          <Text>Payment reference: {doc.number || "Draft"}</Text>
+          <Text>
+            Payment reference: {doc.originalNumber ?? (doc.number || "Draft")}
+          </Text>
         </View>
       )}
-      {doc.notes && (
-        <View style={s.section}>
-          {/* Keeps the heading with at least a line of the notes. */}
-          <Text style={s.label} minPresenceAhead={24}>
-            {invoice ? "NOTES & INSTRUCTIONS" : "TERMS & NOTES"}
-          </Text>
-          <Text>{doc.notes}</Text>
+      {closingSections(doc).length > 0 && (
+        // Terms and notes side by side, under one rule.
+        <View style={[s.section, { flexDirection: "row", gap: 24 }]}>
+          {closingSections(doc).map((section) => (
+            <View style={{ flex: 1 }} key={section.id}>
+              {/* Keeps the heading with at least a line of its text. */}
+              <Text style={s.label} minPresenceAhead={24}>
+                {section.title.toUpperCase()}
+              </Text>
+              <Text>{section.text}</Text>
+            </View>
+          ))}
         </View>
       )}
     </Page>

@@ -44,24 +44,16 @@ export function Overview() {
   ];
   return (
     <>
-      <PageHeading
-        eyebrow="YOUR WORK, CONNECTED"
-        title="Workspace overview"
-        description="Every client business. Every document. One clear view."
-      >
+      <PageHeading eyebrow="YOUR WORK, CONNECTED" title="Workspace overview">
         <AddBusiness variant="secondary" />
         <CreateDocument />
       </PageHeading>
       <section className="overview-banner">
         <div>
           <span className="banner-label">
-            <span /> AFRICONNECT INVOICING
+            <span /> AFRICONNECT INVOICING TOOL
           </span>
           <h2>Keep business moving.</h2>
-          <p>
-            From the first quotation to the final invoice,
-            <br className="desktop-break" /> make every document count.
-          </p>
           <Link href="/businesses">
             Explore your client businesses
             <ArrowRight size={17} />
@@ -95,7 +87,7 @@ export function Overview() {
           </span>
         </div>
         <div className="banner-date">
-          <CalendarDays size={15} />
+          <CalendarDays size={17} />
           {dateLabel(today())}
         </div>
       </section>
@@ -119,7 +111,6 @@ export function Overview() {
             Your client businesses{" "}
             <span className="count-bubble">{active.length}</span>
           </h2>
-          <p>A dedicated workspace for every business you support.</p>
         </div>
         <TextLink href="/businesses">View all businesses</TextLink>
       </div>

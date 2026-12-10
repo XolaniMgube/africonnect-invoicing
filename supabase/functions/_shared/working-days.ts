@@ -8,7 +8,8 @@
  * falls on a Sunday is also observed on the Monday.
  */
 
-export type RepeatKind = "none" | "days" | "working_days";
+/** "minutes" is for testing (every 5 minutes); the rest repeat by date. */
+export type RepeatKind = "none" | "minutes" | "days" | "working_days";
 
 const FIXED = [
   "01-01", // New Year's Day
@@ -118,6 +119,8 @@ export function describeRepeat(
   until?: string | null,
 ) {
   if (kind === "none" || !every) return "";
+  if (kind === "minutes")
+    return `Repeats every ${every} minutes (testing)${until ? ` until ${until}` : " until paid"}`;
   const unit =
     kind === "days"
       ? every === 1
@@ -127,4 +130,89 @@ export function describeRepeat(
         ? "working day"
         : "working days";
   return `Repeats every ${every === 1 ? "" : `${every} `}${unit}${until ? ` until ${until}` : " until paid"}`;
+}
+
+// ───────────────────────────── Send times ─────────────────────────────
+// Reminders go out at 08:00 South African time (UTC+2, no daylight saving)
+// on their date; "minutes" reminders (testing) go at any time. A background
+// job runs every 5 minutes and sends whatever is due.
+
+const MINUTE = 60_000;
+const toIso = (ms: number) => new Date(ms).toISOString();
+
+/** When reminders go out: 08:00 South African time. */
+export const SEND_TIME = "08:00";
+
+/** 08:00 South African time (06:00 UTC) on a date, as an ISO instant. */
+export const sendTimeOn = (date: string) => `${date}T06:00:00.000Z`;
+
+/** The South African date of an ISO instant. */
+export const saDateOf = (iso: string) =>
+  toIso(Date.parse(iso) + 2 * 60 * MINUTE).slice(0, 10);
+
+/**
+ * When a reminder starting on `startDate` first goes out: 08:00 that day
+ * (straight away from the start of the day for "minutes" reminders), or now
+ * if that time has already passed today.
+ */
+export function firstSendAt(
+  startDate: string,
+  kind: RepeatKind,
+  now = new Date().toISOString(),
+) {
+  const at =
+    kind === "minutes"
+      ? Date.parse(`${startDate}T00:00:00+02:00`)
+      : Date.parse(sendTimeOn(startDate));
+  return toIso(Math.max(at, Date.parse(now)));
+}
+
+/** The next send time of a repeating reminder after it went out, or null. */
+export function nextSendAt(
+  reminder: {
+    sendAt: string;
+    repeatKind: RepeatKind;
+    repeatEvery?: number | null;
+    repeatUntil?: string | null;
+  },
+  now = new Date().toISOString(),
+) {
+  const every = reminder.repeatEvery ?? 0;
+  if (reminder.repeatKind === "none" || !every) return null;
+  if (reminder.repeatKind === "minutes") {
+    const next = toIso(Date.parse(now) + every * MINUTE);
+    return reminder.repeatUntil && saDateOf(next) > reminder.repeatUntil
+      ? null
+      : next;
+  }
+  const date = nextReminderDate(
+    saDateOf(reminder.sendAt),
+    saDateOf(now),
+    reminder.repeatKind,
+    every,
+    reminder.repeatUntil,
+  );
+  return date ? sendTimeOn(date) : null;
+}
+
+/**
+ * The send time of a paused reminder when it's resumed: unchanged if still
+ * ahead; otherwise the next 08:00 on a working day (in a few minutes for
+ * "minutes" reminders), so resuming never sends a burst of missed ones.
+ */
+export function resumeSendAt(
+  reminder: {
+    sendAt: string;
+    repeatKind: RepeatKind;
+    repeatEvery?: number | null;
+  },
+  now = new Date().toISOString(),
+) {
+  if (Date.parse(reminder.sendAt) > Date.parse(now)) return reminder.sendAt;
+  if (reminder.repeatKind === "minutes")
+    return toIso(Date.parse(now) + (reminder.repeatEvery || 5) * MINUTE);
+  const today = saDateOf(now);
+  if (isWorkingDay(today) && Date.parse(sendTimeOn(today)) > Date.parse(now))
+    return sendTimeOn(today);
+  return sendTimeOn(addWorkingDays(today, 1));
 }

@@ -8,7 +8,6 @@ export default function Page() {
       <PageHeading
         eyebrow="A LITTLE GUIDANCE"
         title="Good documents start here"
-        description="A simple workflow for the businesses Africonnect supports."
       />
       <div className="help-grid">
         {[
@@ -28,7 +27,7 @@ export default function Page() {
             FileText,
             "03",
             "Create, review and issue",
-            "Save a draft while you work; it has no official number. Issuing assigns the next number. Editing an issued invoice or quotation creates a linked draft revision, leaving the original unchanged. Issue the revision when ready to assign its new number.",
+            "Save a draft while you work. The number field shows the next number; change it to continue from a client’s own numbering (a number already used is refused). Issuing assigns it. Editing an issued invoice or quotation keeps it as one document and numbers the edited version with a suffix (INV-0002-1, -2…). Until that version is emailed or downloaded, further edits keep its number. A super business’s invoice can’t be edited once it has been emailed; cancel it and issue a new one. Super businesses can also email issued quotations (Send quotation); quotations have no reminders. New documents start with the business’s default payment or quotation terms and notes (Business settings); change them on any document.",
           ],
           [
             Download,
@@ -90,10 +89,10 @@ export default function Page() {
               employee who signs in sees the same businesses, customers and
               documents. Businesses are archived, never deleted. Customers and
               items can be deleted, except customers used on an invoice or
-              quotation. Issued invoices and quotations are never changed:
-              editing one creates a draft revision that gets a new number when
-              issued. Business logos can be opened by anyone who has their link,
-              because they are printed on documents.
+              quotation. Editing an issued invoice or quotation gives the edited
+              version a suffixed number (INV-0002-1); earlier versions and their
+              PDFs are kept. Business logos can be opened by anyone who has
+              their link, because they are printed on documents.
             </p>
             <p>
               If you leave this tab and come back after a while, it reloads the
