@@ -14,6 +14,7 @@ import { splitDescription } from "./layout";
 import { closingSections, templateOf } from "@/domain/templates";
 import { ExecutivePage } from "./executive-pdf";
 import { ModernPage } from "./modern-pdf";
+import { WavePage } from "./wave-pdf";
 
 // Keep ordinary words whole (no syllable hyphenation), but allow very long
 // unbroken strings such as references or URLs to wrap instead of overflowing.
@@ -264,6 +265,8 @@ export function DocumentPDF({ doc }: { doc: BusinessDocument }) {
         <ExecutivePage doc={doc} />
       ) : templateOf(issuer) === "modern" ? (
         <ModernPage doc={doc} />
+      ) : templateOf(issuer) === "wave" ? (
+        <WavePage doc={doc} />
       ) : (
         <ClassicPage doc={doc} />
       )}

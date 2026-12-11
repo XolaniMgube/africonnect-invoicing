@@ -5,12 +5,14 @@ import { BusinessMark } from "@/components/ui";
 import { closingSections, templateOf } from "@/domain/templates";
 import { ExecutivePreview } from "./preview-executive";
 import { ModernPreview } from "./preview-modern";
+import { WavePreview } from "./preview-wave";
 
 /** On-screen rendering of a document in its issuer's template. */
 export function DocumentPreview({ doc }: { doc: BusinessDocument }) {
   const template = templateOf(doc.snapshot.issuer);
   if (template === "executive") return <ExecutivePreview doc={doc} />;
   if (template === "modern") return <ModernPreview doc={doc} />;
+  if (template === "wave") return <WavePreview doc={doc} />;
   return <ClassicPreview doc={doc} />;
 }
 

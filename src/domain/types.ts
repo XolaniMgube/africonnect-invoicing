@@ -123,7 +123,7 @@ export type MailSettings = {
 /** A Staff member allowed to see a super business (Admins see all). */
 export type BusinessAccess = { businessId: string; userId: string };
 /** The look of a business's invoices and quotations (see `domain/templates.ts`). */
-export type DocumentTemplate = "classic" | "executive" | "modern";
+export type DocumentTemplate = "classic" | "executive" | "modern" | "wave";
 export type CompanyPreferences = {
   logo: string;
   accent: string;

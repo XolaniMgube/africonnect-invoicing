@@ -104,7 +104,6 @@ export function Templates() {
                 />
                 <span>
                   <strong>{t.name}</strong>
-                  <small>{t.description}</small>
                   <small className="template-usage">
                     Used by {count} {count === 1 ? "business" : "businesses"}
                   </small>

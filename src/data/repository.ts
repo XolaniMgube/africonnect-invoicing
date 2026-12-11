@@ -33,7 +33,7 @@ const businessSchema = z.object({
   accent: str.regex(/^#[a-f\d]{6}$/i),
   // Design fields arrived later: older saved records get the defaults.
   template: z
-    .enum(["classic", "executive", "modern"])
+    .enum(["classic", "executive", "modern", "wave"])
     .catch(DESIGN_DEFAULTS.template)
     .default(DESIGN_DEFAULTS.template),
   secondaryAccent: str

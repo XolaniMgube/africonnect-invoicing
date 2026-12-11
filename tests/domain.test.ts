@@ -32,6 +32,13 @@ import {
 } from "../src/data/repository";
 import { validateBusiness } from "../src/domain/businesses";
 import {
+  DEFAULT_COLOURS,
+  hexFromPaste,
+  hexText,
+  logoPalette,
+  toHex,
+} from "../src/domain/colors";
+import {
   modernAmounts,
   modernHeading,
   splitDescription,
@@ -478,7 +485,7 @@ test("document templates: defaults for older records, validation and snapshots",
       delete d.snapshot.issuer[key];
   const loaded = parseDatabase(JSON.stringify(legacy));
   assert.equal(loaded.businesses[0].template, "classic");
-  assert.equal(loaded.businesses[0].secondaryAccent, "#C9A45C");
+  assert.equal(loaded.businesses[0].secondaryAccent, DEFAULT_COLOURS.secondary);
   assert.equal(
     loaded.businesses[0].closingMessage,
     "Thank you for your service!",
@@ -1703,4 +1710,57 @@ test("admins delete a document with its records, or a whole business", () => {
   );
   assert.doesNotThrow(() => parseDatabase(JSON.stringify(gone)));
   assert.throws(() => removeBusiness(gone, id), /no longer exists/);
+});
+
+test("colours are hex codes: typed, pasted and read from a logo", () => {
+  // One leading #, hex digits only, at most six.
+  assert.equal(hexText("##1a2b3c"), "#1A2B3C");
+  assert.equal(hexText("1a2b3c4d"), "#1A2B3C");
+  assert.equal(hexText("#zz12"), "#12");
+  assert.equal(hexText(""), "");
+  assert.equal(toHex("abc"), "#AABBCC");
+  assert.equal(toHex("#1a2b3c"), "#1A2B3C");
+  assert.equal(toHex("#12345"), null);
+  for (const pasted of ["0b2a3b", "#0B2A3B", "##0b2a3b", " color: #0b2a3b; "])
+    assert.equal(hexFromPaste(pasted), "#0B2A3B");
+  assert.equal(hexFromPaste("rgb(1, 2, 3)"), null);
+
+  const pixels = (...colours: [number, number, number, number][]) =>
+    colours.flatMap(([r, g, b, n]) =>
+      Array.from({ length: n }, () => [r, g, b, 255]).flat(),
+    );
+  // A bright orange and blue logo on white: muted, readable colours.
+  const palette = logoPalette(
+    pixels([255, 255, 255, 500], [249, 115, 22, 300], [37, 99, 235, 120]),
+  )!;
+  const hue = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const max = Math.max(r, g, b);
+    const d = max - Math.min(r, g, b);
+    const h =
+      max === r
+        ? ((g - b) / d) % 6
+        : max === g
+          ? (b - r) / d + 2
+          : (r - g) / d + 4;
+    return (h * 60 + 360) % 360;
+  };
+  assert.ok(Math.abs(hue(palette.primary) - 25) < 12, palette.primary); // orange
+  assert.ok(Math.abs(hue(palette.secondary) - 221) < 12, palette.secondary); // blue
+  // Toned down: less vivid than the logo's orange.
+  const chroma = (hex: string) => {
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    return Math.max(...c) - Math.min(...c);
+  };
+  assert.ok(chroma(palette.primary) < chroma("#F97316") / 2);
+  // Black, white and grey logos have no colours to use.
+  assert.equal(
+    logoPalette(
+      pixels([0, 0, 0, 200], [255, 255, 255, 200], [128, 128, 128, 50]),
+    ),
+    null,
+  );
+  // One colour: the secondary is a softer version of it.
+  const single = logoPalette(pixels([22, 163, 74, 200]))!;
+  assert.ok(Math.abs(hue(single.primary) - hue(single.secondary)) < 10);
 });

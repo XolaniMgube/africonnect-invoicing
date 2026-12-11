@@ -1,4 +1,5 @@
 import type { Business, BusinessDocument, DocumentTemplate } from "./types";
+import { DEFAULT_COLOURS } from "./colors";
 
 /**
  * Document templates change only how invoices and quotations look. Every
@@ -29,12 +30,18 @@ export const DOCUMENT_TEMPLATES: {
     description:
       "Colour ring behind the title, rounded table header, tinted total and banking card, contact bar at the bottom.",
   },
+  {
+    id: "wave",
+    name: "Wave",
+    description:
+      "Waves at the top and bottom, a solid colour table with the totals inside, payment details and a signature.",
+  },
 ];
 
 /** Defaults for businesses and snapshots saved before templates existed. */
 export const DESIGN_DEFAULTS = {
   template: "classic" as DocumentTemplate,
-  secondaryAccent: "#C9A45C",
+  secondaryAccent: DEFAULT_COLOURS.secondary,
   signatoryName: "",
   signatoryTitle: "",
   closingMessage: "Thank you for your service!",

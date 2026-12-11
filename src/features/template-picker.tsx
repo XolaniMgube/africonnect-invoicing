@@ -1,7 +1,11 @@
 "use client";
 import { useState } from "react";
-import { Eye } from "lucide-react";
+import { Eye, Pipette, RotateCcw } from "lucide-react";
 import { Button, Field, Modal } from "@/components/ui";
+import { ColorField } from "@/components/color-field";
+import { useData } from "@/components/provider";
+import { DEFAULT_COLOURS } from "@/domain/colors";
+import { logoColours } from "./logo-colours";
 import { blankDocument, calculate } from "@/domain/documents";
 import { DOCUMENT_TEMPLATES, templateOf } from "@/domain/templates";
 import type { Business, BusinessDocument } from "@/domain/types";
@@ -57,7 +61,40 @@ export function Thumbnail({
   return (
     <svg viewBox="0 0 60 80" aria-hidden="true" className="template-thumb">
       <rect width="60" height="80" fill="#fafafa" />
-      {id === "modern" ? (
+      {id === "wave" ? (
+        <>
+          <path d="M0 0H60V9C48 5 40 3 30 4C20 5 10 7 0 5Z" fill={secondary} />
+          <path d="M0 0H60V2C50 5 40 6 30 6C20 6 10 5 0 7Z" fill={accent} />
+          <rect x="6" y="13" width="10" height="5" rx="1" fill={accent} />
+          <rect x="36" y="13" width="18" height="5" fill="#2b2f36" />
+          <rect x="6" y="22" width="14" height="1.6" fill="#9aa39a" />
+          <rect x="40" y="22" width="14" height="1.6" fill="#9aa39a" />
+          <rect x="6" y="29" width="48" height="25" rx="1.5" fill={accent} />
+          {[33, 38, 43].map((y) => (
+            <rect
+              key={y}
+              x="9"
+              y={y}
+              width="42"
+              height="0.6"
+              fill="#fff"
+              opacity="0.6"
+            />
+          ))}
+          <rect x="36" y="49" width="15" height="1.6" fill="#fff" />
+          <rect x="6" y="59" width="18" height="1.6" fill="#9aa39a" />
+          <rect x="6" y="63" width="14" height="1.2" fill="#c6ccc4" />
+          <rect x="42" y="59" width="12" height="1.6" fill="#2b2f36" />
+          <path
+            d="M0 80H60V75C50 77 40 76 30 75C20 74 10 72 0 71Z"
+            fill={secondary}
+          />
+          <path
+            d="M0 80H60V73C50 74 40 76 30 76C20 76 10 77 0 78Z"
+            fill={accent}
+          />
+        </>
+      ) : id === "modern" ? (
         <>
           <circle
             cx="53"
@@ -146,24 +183,33 @@ export function TemplateFields({
   form: Business;
   update: (key: keyof Business, value: string) => void;
 }) {
+  const { notify } = useData();
   const [previewing, setPreviewing] = useState(false);
+  const [matching, setMatching] = useState(false);
   const template = templateOf(form);
-  const color = (
-    key: "accent" | "secondaryAccent",
-    label: string,
-    hint?: string,
-  ) => (
-    <Field label={label} hint={hint} size="sm">
-      <div className="color-field">
-        <input
-          type="color"
-          value={form[key]}
-          onChange={(e) => update(key, e.target.value)}
-        />
-        <span>{form[key].toUpperCase()}</span>
-      </div>
+  const color = (key: "accent" | "secondaryAccent", label: string) => (
+    <Field label={label} size="sm">
+      <ColorField value={form[key]} onChange={(hex) => update(key, hex)} />
     </Field>
   );
+  const isDefault =
+    form.accent.toUpperCase() === DEFAULT_COLOURS.primary &&
+    (template === "classic" ||
+      form.secondaryAccent.toUpperCase() === DEFAULT_COLOURS.secondary);
+  async function matchLogo() {
+    setMatching(true);
+    const colours = await logoColours(form.logo).catch(() => null);
+    setMatching(false);
+    if (!colours) {
+      notify(
+        "No colours could be read from this logo (it may be black, white or grey).",
+        true,
+      );
+      return;
+    }
+    update("accent", colours.primary);
+    update("secondaryAccent", colours.secondary);
+  }
   const text = (
     key: "signatoryName" | "signatoryTitle",
     label: string,
@@ -205,25 +251,15 @@ export function TemplateFields({
             />
             <span>
               <strong>{t.name}</strong>
-              <small>{t.description}</small>
             </span>
           </label>
         ))}
       </div>
       <div className="form-cols">
-        {color(
-          "accent",
-          template === "classic" ? "Document accent colour" : "Main colour",
-        )}
-        {template === "modern" &&
-          color(
-            "secondaryAccent",
-            "Contact bar colour",
-            "The bar shows the website, phone and email from the details above.",
-          )}
-        {template === "executive" && (
+        {color("accent", "Primary colour")}
+        {template !== "classic" && color("secondaryAccent", "Secondary colour")}
+        {(template === "executive" || template === "wave") && (
           <>
-            {color("secondaryAccent", "Second colour")}
             {text(
               "signatoryName",
               "Signatory name",
@@ -232,6 +268,32 @@ export function TemplateFields({
             )}
             {text("signatoryTitle", "Signatory title", 60)}
           </>
+        )}
+      </div>
+      <div className="color-actions">
+        {form.logo && (
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={matching}
+            onClick={() => void matchLogo()}
+          >
+            <Pipette size={16} />
+            {matching ? "Reading logo…" : "Match logo colours"}
+          </Button>
+        )}
+        {!isDefault && (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              update("accent", DEFAULT_COLOURS.primary);
+              update("secondaryAccent", DEFAULT_COLOURS.secondary);
+            }}
+          >
+            <RotateCcw size={16} />
+            Use default greys
+          </Button>
         )}
       </div>
       <Button
