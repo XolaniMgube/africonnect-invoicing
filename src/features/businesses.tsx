@@ -49,6 +49,8 @@ import { parseRecipients } from "../../supabase/functions/_shared/invoice-email"
 import { validateBusiness } from "@/domain/businesses";
 import type { Business } from "@/domain/types";
 import { DESIGN_DEFAULTS } from "@/domain/templates";
+import { DEFAULT_COLOURS } from "@/domain/colors";
+import { logoColours } from "./logo-colours";
 import { TemplateFields } from "./template-picker";
 import { MailSettingsCard } from "./mail-settings";
 import { CreateDocument, DocumentList } from "./document-list";
@@ -57,7 +59,7 @@ export const newBusiness = (): Business => ({
   name: "",
   industry: "",
   logo: "",
-  accent: "#286044",
+  accent: DEFAULT_COLOURS.primary,
   ...DESIGN_DEFAULTS,
   email: "",
   phone: "",
@@ -506,7 +508,18 @@ export function BusinessForm({
       }
       bitmap.close();
       const url = await uploadLogo(form.id, file);
-      if (url) update("logo", url);
+      if (url) {
+        update("logo", url);
+        // Document colours to match, toned down (the user can change them).
+        const colours = await logoColours(file).catch(() => null);
+        if (colours) {
+          update("accent", colours.primary);
+          update("secondaryAccent", colours.secondary);
+          notify(
+            "Document colours were matched to the logo. Change them under Document design if you like.",
+          );
+        }
+      }
     } catch (e) {
       notify((e as Error).message || "Unable to read this image.", true);
     } finally {
@@ -653,10 +666,7 @@ export function BusinessForm({
   );
   const preferences = (
     <>
-      <FormSection
-        title="Numbering"
-        description="Leave a prefix empty if this business numbers its documents without one (0001 instead of INV-0001). Each new document continues from the highest issued number used so far. Drafts do not reserve numbers."
-      >
+      <FormSection title="Numbering" description="Document default prefixes">
         <div className="form-cols">
           {text("invoicePrefix", "Invoice prefix", "sm")}
           {text("quotationPrefix", "Quotation prefix", "sm")}
@@ -708,11 +718,7 @@ export function BusinessForm({
       {form.isSuper && (
         <FormSection title="Emailing">
           <div className="form-cols">
-            <Field
-              label="Send invoices from"
-              size="lg"
-              hint="The mailbox invoices are sent from, e.g. info@africonnectsolutions.co.za. Use the same mailbox under Email sending below. Replies go to the contact email, or to this mailbox if there isn’t one."
-            >
+            <Field label="Send invoices from" size="lg">
               <input
                 type="email"
                 value={form.emailFrom}
@@ -724,11 +730,6 @@ export function BusinessForm({
                 key={slot}
                 size="md"
                 label={`Default CC ${slot + 1} (optional)`}
-                hint={
-                  slot === 0
-                    ? "Copied on every emailed invoice and reminder. It can be removed when sending."
-                    : undefined
-                }
               >
                 <input
                   type="email"
@@ -750,11 +751,7 @@ export function BusinessForm({
       )}
       <FormSection title="Default terms and notes">
         <div className="form-cols">
-          <Field
-            label="Default payment terms"
-            size="md"
-            hint="Pre-filled on new invoices, e.g. “Payment within 30 days.” Leave empty for none."
-          >
+          <Field label="Default payment terms" size="md">
             <textarea
               rows={3}
               maxLength={1000}
@@ -762,11 +759,7 @@ export function BusinessForm({
               onChange={(e) => update("paymentTerms", e.target.value)}
             />
           </Field>
-          <Field
-            label="Default quotation terms"
-            size="md"
-            hint="Pre-filled on new quotations, e.g. “Quotation valid for 14 days.” Leave empty for none."
-          >
+          <Field label="Default quotation terms" size="md">
             <textarea
               rows={3}
               maxLength={1000}
@@ -774,11 +767,7 @@ export function BusinessForm({
               onChange={(e) => update("quotationTerms", e.target.value)}
             />
           </Field>
-          <Field
-            label="Default document notes"
-            size="full"
-            hint="Pre-filled on new invoices and quotations. Leave empty for none."
-          >
+          <Field label="Default document notes" size="full">
             <textarea
               rows={3}
               value={form.notes}

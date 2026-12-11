@@ -82,12 +82,7 @@ export function MailSettingsCard({ business }: { business: Business }) {
       aria-label="Email sending"
     >
       <h2>Email sending</h2>
-      <p className="muted">
-        Invoices are sent from this business’s own mailbox. In Afrihost cPanel
-        see <strong>Email Accounts → Connect Devices</strong> for the outgoing
-        server and port. The password is stored encrypted and can’t be read
-        back. Admins only.
-      </p>
+      <p className="muted">Outgoing mail settings</p>
       {!business.emailFrom && (
         <p className="email-note">
           Set <strong>Send invoices from</strong> above first; use the same

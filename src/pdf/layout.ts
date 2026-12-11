@@ -1,6 +1,6 @@
 /** Pure layout helpers for the PDF template (kept free of react-pdf so they can be unit tested). */
 import { calculate, dateLabel, money } from "../domain/documents";
-import type { LineItem } from "../domain/types";
+import type { BusinessDocument, LineItem } from "../domain/types";
 
 export const DESCRIPTION_CHUNK = 600;
 
@@ -99,4 +99,125 @@ export function modernHeading(doc: {
   if (doc.status === "draft")
     add("DRAFT · NOT ISSUED", { size: 8, weight: 700, tone: "draft" });
   return lines;
+}
+
+/**
+ * Wave template: the band at the top of the first page, in PDF points
+ * (A4 width; `WAVE_HEIGHT` tall). `back` is the secondary colour, `front`
+ * the primary colour over it, and `edge` the white line along the front's
+ * curve. The bottom band is the same shapes turned upside down
+ * (`waveFlipped`). Shared by the PDF and the on-screen preview.
+ */
+export const WAVE_WIDTH = 595.28;
+export const WAVE_HEIGHT = 80;
+export const WAVE = {
+  back: "M0,0 L595.28,0 L595.28,80 C540,62 470,44 390,34 C310,24 200,22 0,28 Z",
+  front: "M0,0 L595.28,0 L595.28,10 C520,34 420,48 300,50 C190,52 90,46 0,58 Z",
+  edge: "M595.28,10 C520,34 420,48 300,50 C190,52 90,46 0,58",
+};
+/** A wave path turned upside down (rotated 180°), for the bottom band. */
+export function waveFlipped(path: string) {
+  return path.replace(
+    /(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/g,
+    (_, x: string, y: string) =>
+      `${+(WAVE_WIDTH - +x).toFixed(2)},${+(WAVE_HEIGHT - +y).toFixed(2)}`,
+  );
+}
+/** "1" → "01.": the Wave table's line numbers. */
+export const waveNumber = (index: number) =>
+  `${String(index + 1).padStart(2, "0")}.`;
+
+type WaveDoc = Pick<
+  BusinessDocument,
+  | "kind"
+  | "number"
+  | "date"
+  | "endDate"
+  | "status"
+  | "lines"
+  | "taxRate"
+  | "discountAmount"
+  | "sourceQuotationNumber"
+  | "originalNumber"
+  | "statement"
+  | "snapshot"
+>;
+
+/**
+ * What the Wave template prints, worked out once for the PDF and the
+ * preview: the issuer's contact lines (the design has none, so they sit
+ * under the logo), the customer lines, the number and dates, the rows
+ * under the table and the payment information.
+ */
+export function waveContent(doc: WaveDoc) {
+  const { issuer, customer } = doc.snapshot;
+  const invoice = doc.kind === "invoice";
+  const word = invoice ? "Invoice" : "Quotation";
+  const totals = calculate(doc.lines, doc.taxRate, doc.discountAmount);
+  const filled = (lines: (string | false | undefined)[]) =>
+    lines.filter((line): line is string => !!line && !!line.trim());
+  const issuerLines = filled([
+    issuer.address
+      .split(/\n+/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(", "),
+    filled([issuer.phone, issuer.email]).join("  ·  "),
+    issuer.website,
+    filled([
+      issuer.registration && `Reg. ${issuer.registration}`,
+      issuer.vat && `VAT ${issuer.vat}`,
+    ]).join("  ·  "),
+  ]);
+  const customerLines = filled([
+    customer.contact && `Attn: ${customer.contact}`,
+    customer.address,
+    customer.phone,
+    customer.email,
+    customer.registration && `Registration: ${customer.registration}`,
+    customer.vat && `Tax number: ${customer.vat}`,
+  ]);
+  const meta: [string, string][] = [
+    [`${word.toUpperCase()} NO:`, doc.number || "Assigned on issue"],
+    ["DATE:", dateLabel(doc.date)],
+  ];
+  if (invoice) meta.push(["DUE DATE:", dateLabel(doc.endDate)]);
+  if (doc.sourceQuotationNumber)
+    meta.push(["QUOTATION REF:", doc.sourceQuotationNumber]);
+  const sums: { label: string; value: string; total?: boolean }[] = [];
+  if (doc.discountAmount > 0 || doc.taxRate > 0) {
+    sums.push({ label: "Subtotal", value: money(totals.subtotal) });
+    if (doc.discountAmount > 0)
+      sums.push({ label: "Discount", value: `-${money(doc.discountAmount)}` });
+    if (doc.taxRate > 0)
+      sums.push({ label: `VAT (${doc.taxRate}%)`, value: money(totals.tax) });
+  }
+  sums.push({ label: "GRAND TOTAL", value: money(totals.total), total: true });
+  if (doc.statement) {
+    for (const p of doc.statement.payments)
+      sums.push({
+        label: `Paid ${dateLabel(p.paidOn)}`,
+        value: `-${money(p.amount)}`,
+      });
+    sums.push({ label: "Amount paid", value: money(doc.statement.paid) });
+    sums.push({
+      label: "BALANCE DUE",
+      value: money(doc.statement.balance),
+      total: true,
+    });
+  }
+  const hasBank =
+    invoice && [issuer.bank, issuer.accountNumber].some((v) => v.trim());
+  const bank: [string, string][] = hasBank
+    ? (
+        [
+          ["Bank", issuer.bank],
+          ["Name", issuer.accountName],
+          ["Account", issuer.accountNumber],
+          ["Branch", issuer.branch],
+          ["Reference", doc.originalNumber ?? (doc.number || "Draft")],
+        ] as [string, string][]
+      ).filter(([, value]) => value.trim())
+    : [];
+  return { word, issuerLines, customerLines, meta, sums, bank };
 }

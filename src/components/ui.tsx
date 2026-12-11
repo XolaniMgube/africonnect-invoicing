@@ -11,6 +11,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Search, X, FileText, ArrowRight, CircleAlert } from "lucide-react";
 import { Select } from "./select";
 import { DatePicker } from "./date-picker";
+import { ColorField } from "./color-field";
 import Link from "next/link";
 import Image from "next/image";
 import type { Business } from "@/domain/types";
@@ -29,7 +30,7 @@ export function Button({
   );
 }
 /** Custom controls that take an `id` from Field, like native inputs do. */
-const CONTROLS: unknown[] = [Select, DatePicker];
+const CONTROLS: unknown[] = [Select, DatePicker, ColorField];
 const isControl = (type: unknown) =>
   ["input", "select", "textarea"].includes(String(type)) ||
   CONTROLS.includes(type);
@@ -142,7 +143,8 @@ export function SearchBox({
   );
 }
 /** True while a dropdown or calendar is open, so Escape closes that first. */
-const floatingOpen = () => !!document.querySelector(".select-menu, .date-menu");
+const floatingOpen = () =>
+  !!document.querySelector(".select-menu, .date-menu, .color-menu");
 export function Modal({
   open,
   onOpenChange,

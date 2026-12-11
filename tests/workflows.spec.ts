@@ -785,7 +785,7 @@ test("businesses choose a document template; issued documents keep theirs", asyn
   await page.goto("/businesses/glen/settings");
   await page.locator(".template-option", { hasText: "Executive" }).click();
   await expect(page.getByRole("radio", { name: /Executive/ })).toBeChecked();
-  await page.getByLabel("Main colour").fill("#0f2340");
+  await page.getByLabel("Primary colour").fill("#0f2340");
   await page.getByLabel("Signatory name").fill("T. Example");
   await page.getByLabel("Signatory title").fill("Director");
   await page.getByRole("button", { name: "Preview design" }).click();
@@ -921,8 +921,8 @@ test("the Modern template shows the ring, tinted total and contact bar", async (
   await page.goto("/businesses/glen/settings");
   await page.locator(".template-option", { hasText: "Modern" }).click();
   await expect(page.getByRole("radio", { name: /Modern/ })).toBeChecked();
-  await page.getByLabel("Main colour").fill("#f97316");
-  await page.getByLabel("Contact bar colour").fill("#0b2a3b");
+  await page.getByLabel("Primary colour").fill("#f97316");
+  await page.getByLabel("Secondary colour").fill("#0b2a3b");
   await page.getByLabel("Website").fill("www.glen.example");
   // Executive's signature fields don't apply to Modern.
   await expect(page.getByLabel("Signatory name")).toHaveCount(0);
@@ -1169,17 +1169,32 @@ test("super businesses record payments, due dates and cancellations; edits keep 
   await page.goto("/documents/glen-doc-0");
   const panel = page.getByRole("region", { name: "Payments" });
   await expect(panel).toBeVisible();
-  const due = panel.getByLabel("Due date");
+  // The due date has its own card; the date field opens from "Change due date".
+  const dueCard = page.getByRole("region", { name: "Due date" });
+  const due = dueCard.getByLabel("New due date");
+  await expect(panel.getByText("Due date")).toHaveCount(0);
+  await expect(due).toHaveCount(0);
+  await dueCard.getByRole("button", { name: "Change due date" }).click();
+  await expect(due).toBeFocused();
   await due.fill("31/12/2099");
-  await panel.getByRole("button", { name: "Save due date" }).click();
+  await dueCard.getByRole("button", { name: "Save due date" }).click();
   await expect(page.getByText("Due date updated.")).toBeVisible();
+  await expect(dueCard).toContainText("31 Dec 2099");
+  await expect(due).toHaveCount(0);
   // Not emailed yet: still "Issued".
   await expect(panel.locator(".badge")).toHaveText("Issued");
 
+  // Recorded in a dialog; the amount starts empty.
   await panel.getByRole("button", { name: "Record payment" }).click();
-  await panel.getByLabel("Amount (R)").fill("500");
-  await panel.getByLabel("Reference (optional)").fill("EFT-123");
-  await panel.getByRole("button", { name: "Save payment" }).click();
+  const payDialog = page.getByRole("dialog", { name: "Record a payment" });
+  await expect(payDialog.getByLabel("Amount (R)")).toHaveValue("");
+  await expect(
+    payDialog.getByRole("button", { name: "Record payment" }),
+  ).toBeDisabled();
+  await payDialog.getByLabel("Amount (R)").fill("500");
+  await payDialog.getByLabel("Reference (optional)").fill("EFT-123");
+  await payDialog.getByRole("button", { name: "Record R 500,00" }).click();
+  await expect(payDialog).toHaveCount(0);
   await expect(page.getByText("Payment recorded.")).toBeVisible();
   await expect(panel.locator(".badge")).toHaveText("Partially paid");
   await expect(panel).toContainText("EFT-123");
@@ -1202,9 +1217,10 @@ test("super businesses record payments, due dates and cancellations; edits keep 
     .getByRole("button", { name: "Cancel editing", exact: true })
     .click();
 
-  // Paying the rest (the form suggests the balance).
+  // Paying the rest with "Full balance".
   await panel.getByRole("button", { name: "Record payment" }).click();
-  await panel.getByRole("button", { name: "Save payment" }).click();
+  await payDialog.getByRole("button", { name: /^Full balance/ }).click();
+  await payDialog.getByRole("button", { name: /^Record R/ }).click();
   await expect(panel.locator(".badge")).toHaveText("Paid");
   await expect(
     panel.getByRole("button", { name: "Record payment" }),
@@ -1246,8 +1262,9 @@ test("super businesses record payments, due dates and cancellations; edits keep 
     localStorage.setItem(key, JSON.stringify(db));
   });
   await page.reload();
+  await dueCard.getByRole("button", { name: "Change due date" }).click();
   await due.fill(dmy(issuedOn));
-  await panel.getByRole("button", { name: "Save due date" }).click();
+  await dueCard.getByRole("button", { name: "Save due date" }).click();
   await expect(panel.locator(".badge")).toHaveText("Overdue");
 
   // Documents list shows the status and filters by it.
@@ -1629,7 +1646,9 @@ test("reminders: after emailing, one at a time; edit, pause, resume, send now, c
   await expect(current.locator(".badge")).toHaveText("Paused");
   const payments = page.getByRole("region", { name: "Payments" });
   await payments.getByRole("button", { name: "Record payment" }).click();
-  await payments.getByRole("button", { name: "Save payment" }).click();
+  const payDialog = page.getByRole("dialog", { name: "Record a payment" });
+  await payDialog.getByRole("button", { name: /^Full balance/ }).click();
+  await payDialog.getByRole("button", { name: /^Record R/ }).click();
   await expect(payments.locator(".badge")).toHaveText("Paid");
   await expect(panel).toContainText("Not sent: the invoice was paid.");
   await expect(panel.getByRole("button", { name: "Set reminder" })).toHaveCount(
@@ -1645,8 +1664,9 @@ test("payments update the invoice: listed with the balance, renumbered -1 when s
   const payments = page.getByRole("region", { name: "Payments" });
   const pay = async (amount: string) => {
     await payments.getByRole("button", { name: "Record payment" }).click();
-    await payments.getByLabel("Amount (R)").fill(amount);
-    await payments.getByRole("button", { name: "Save payment" }).click();
+    const payDialog = page.getByRole("dialog", { name: "Record a payment" });
+    await payDialog.getByLabel("Amount (R)").fill(amount);
+    await payDialog.getByRole("button", { name: /^Record R/ }).click();
     await expect(payments.locator(".badge")).toHaveText("Partially paid");
   };
   await pay("1000");
@@ -1944,4 +1964,135 @@ test("a business can be added and saved without a contact email or address", asy
     .getByRole("button", { name: "Save business", exact: true })
     .click();
   await expect(page.getByText("Business profile saved.")).toBeVisible();
+});
+
+test("document colours: hex only, pasting, grey defaults and logo colours", async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto("/businesses/glen/settings");
+  await page.locator(".template-option", { hasText: "Classic" }).click();
+  // Classic uses one colour.
+  await expect(page.getByLabel("Primary colour")).toBeVisible();
+  await expect(page.getByLabel("Secondary colour")).toHaveCount(0);
+  await page.locator(".template-option", { hasText: "Executive" }).click();
+  const primary = page.getByLabel("Primary colour");
+  const secondary = page.getByLabel("Secondary colour");
+  // Typing keeps one # and hex digits only.
+  await primary.fill("##1a2b3c");
+  await expect(primary).toHaveValue("#1A2B3C");
+  // Pasting a code without # (or inside other text) adds it.
+  for (const pasted of ["0b2a3b", "color: #0b2a3b;"]) {
+    await secondary.fill("");
+    await secondary.evaluate((input, text) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      input.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true }),
+      );
+    }, pasted);
+    await expect(secondary).toHaveValue("#0B2A3B");
+  }
+  // The swatch opens a hex-only picker.
+  await page.getByRole("button", { name: "Pick a colour" }).first().click();
+  const picker = page.getByRole("dialog", { name: "Pick a colour" });
+  await expect(picker.getByRole("slider", { name: "Hue" })).toBeVisible();
+  await picker.getByRole("button", { name: "#1F3A5F" }).click();
+  await expect(primary).toHaveValue("#1F3A5F");
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Use default greys" }).click();
+  await expect(primary).toHaveValue("#2E3A46");
+  await expect(secondary).toHaveValue("#6B7785");
+  await expect(
+    page.getByRole("button", { name: "Use default greys" }),
+  ).toHaveCount(0);
+
+  // Colours read from the business's logo, toned down.
+  await page.getByRole("button", { name: "Match logo colours" }).click();
+  await expect(primary).not.toHaveValue("#2E3A46");
+  await expect(primary).toHaveValue(/^#[0-9A-F]{6}$/);
+  await page
+    .getByRole("button", { name: "Save business", exact: true })
+    .click();
+  await expect(page.getByText("Business profile saved.")).toBeVisible();
+  const saved = await storage(page);
+  const glen = saved.businesses.find((b: { id: string }) => b.id === "glen");
+  expect(glen.accent).toBe(await primary.inputValue());
+  expect(glen.secondaryAccent).toBe(await secondary.inputValue());
+});
+
+test("new businesses start with the grey document colours", async ({
+  page,
+}) => {
+  await login(page);
+  await page.getByRole("button", { name: "Add business", exact: true }).click();
+  await page.getByLabel("Trading / company name").fill("Grey Default Co");
+  for (let step = 0; step < 3; step++)
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.locator(".template-option", { hasText: "Modern" }).click();
+  await expect(page.getByLabel("Primary colour")).toHaveValue("#2E3A46");
+  await expect(page.getByLabel("Secondary colour")).toHaveValue("#6B7785");
+});
+
+test("the Wave template: waves, a colour table with the totals, payment details and a signature", async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto("/businesses/glen/settings");
+  await page.locator(".template-option", { hasText: "Wave" }).click();
+  await expect(page.getByRole("radio", { name: /Wave/ })).toBeChecked();
+  // Two colours and the signature, like Executive.
+  await expect(page.getByLabel("Secondary colour")).toBeVisible();
+  await page.getByLabel("Signatory name").fill("T. Example");
+  await page.getByLabel("Signatory title").fill("Director");
+  await page
+    .getByRole("button", { name: "Save business", exact: true })
+    .click();
+  await expect(page.getByText("Business profile saved.")).toBeVisible();
+  const saved = await storage(page);
+  expect(
+    saved.businesses.find((b: { id: string }) => b.id === "glen").template,
+  ).toBe("wave");
+
+  await page.goto("/documents/glen-doc-1");
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  const paper = page.getByRole("dialog").locator(".wave-paper");
+  await expect(paper.locator(".wave-band")).toHaveCount(2);
+  await expect(paper).toContainText("ISSUED TO:");
+  await expect(paper).toContainText("Eastwood Community Centre");
+  await expect(paper.locator(".wave-title")).toHaveText("INVOICE");
+  await expect(paper).toContainText(/DUE DATE:/);
+  // The business's contact details, which the design leaves out.
+  await expect(paper.locator(".wave-brand")).toContainText(
+    "hello@glen.example",
+  );
+  await expect(paper.locator(".wave-table tbody tr").first()).toContainText(
+    "01.",
+  );
+  await expect(paper.locator(".wave-grand")).toContainText("GRAND TOTAL");
+  await expect(paper).toContainText("Payment Information");
+  // The signature, underlined, with the title; no printed name or THANK YOU.
+  await expect(paper.locator(".wave-sign")).toHaveText("T. Example");
+  await expect(paper.locator(".wave-signature")).toHaveText(
+    "T. ExampleDirector",
+  );
+  await expect(paper).not.toContainText("THANK YOU");
+  await page.keyboard.press("Escape");
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download PDF" }).click();
+  const file = "test-results/wave-invoice.pdf";
+  await (await download).saveAs(file);
+  expect((await fs.readFile(file)).subarray(0, 5).toString()).toBe("%PDF-");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(paper).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
 });
